@@ -5,18 +5,12 @@ schema = ".mara/schema.toml"
 format_version = 1
 include = ["docs/**/*.mara.md"]
 
-# Configure [code.languages.<name>] for every file family that carries `@mara` markers
-# (files outside these globs are silently ignored), e.g.:
-# [code]
-# format_version = 1
-#
-# [code.languages.rust]
-# include = ["src/**/*.rs", "tests/**/*.rs"]
-# comment_prefixes = ["//", "///"]
-#
-# [code.languages.scripts_and_ci]
-# include = [".github/workflows/*.yml", "scripts/**/*.sh", ".agents/skills/**/*.py"]
-# comment_prefixes = ["#"]
+[code]
+format_version = 1
+
+[code.languages.fork-scripts]
+include = ["scripts/fork/*", ".github/workflows/fork-release.yml"]
+comment_prefixes = ["#"]
 
 [rules]
 programs = [".mara/rules/*.dl"]

@@ -7,8 +7,11 @@ run = "vp i"
 programs = ["vp", "git", "gh", "zban", "mara"]
 
 [task.build]
-run = "vp run dist:desktop:linux"
-env = { T3CODE_DESKTOP_UPDATE_REPOSITORY = "araketski/t3code" }
+run = "vp run build:desktop"
+
+[task.build-release]
+run = "scripts/fork/build-release"
+weight = "light"
 
 [task.test]
 run = "vp test run"

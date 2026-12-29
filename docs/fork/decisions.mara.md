@@ -49,7 +49,7 @@ Rejected: rebasing the fork stack in a pull request (the rebased commits duplica
 
 <a id="01MB1PGK34777S1VYT3789091H"></a>
 
-## Desktop updates come from the fork's GitHub Releases
+## App and server updates come from the fork's GitHub Releases
 
 | Type           | Decision                              |
 | -------------- | ------------------------------------- |
@@ -57,11 +57,13 @@ Rejected: rebasing the fork stack in a pull request (the rebased commits duplica
 | Status         | Accepted                              |
 | Contributes to | [GOAL-1](#01MB1PGJSR2TDFYMB9ZQZM1D0J) |
 
-dev build sets T3CODE_DESKTOP_UPDATE_REPOSITORY=araketski/t3code, so the AppImage's updater reads releases of the public fork. Nightly builds keep upstream's version shape, -nightly.YYYYMMDD.N, with a larger N for each rebuild of the same upstream version.
+The desktop app and the server both update from releases of the public fork. Every release carries the AppImage and the server archive for Linux x64 and arm64, because the owner's three machines need them, and the app's Update button moves the servers too. GitHub Actions builds each release from main with upstream's release-desktop.yml. All other inherited workflows stay disabled.
 
-Non-goals: a private fork; signing.
+Versions keep upstream's nightly shape, -nightly.YYYYMMDD.N, with a larger N for each rebuild of the same upstream version.
 
-Rejected: a local update server (needs a running service); the managed-policy feed URL (shows a managed-by-organization notice); a version suffix such as .zban.1 (moves the build off the nightly channel).
+Non-goals: a private fork; signing; macOS, Windows, deb and pacman packages.
+
+Rejected: building on the owner's machines (their glibc is too new for the packaged binaries, and arm64 needs a second machine for each release); a local update server (needs a running service); the managed-policy feed URL (shows a managed-by-organization notice); a version suffix such as .zban.1 (moves the build off the nightly channel).
 
 ---
 
