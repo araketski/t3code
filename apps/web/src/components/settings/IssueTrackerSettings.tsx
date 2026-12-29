@@ -412,7 +412,15 @@ function ProjectBindings({
                     <SelectItem
                       key={scope.key}
                       value={scope.key}
-                      disabled={!scope.addable}
+                      // Clearing a project's own folder would only bring it back.
+                      disabled={
+                        !scope.addable ||
+                        (tracker.local === true &&
+                          value.length === 1 &&
+                          value[0] === scope.key &&
+                          scope.key === project.workspaceRoot &&
+                          tracker.scopes.some(({ key }) => key === scope.key))
+                      }
                       // The checkbox marks each pick; Base UI's shading of selected rows reads as a cursor.
                       data-selected={undefined}
                     >

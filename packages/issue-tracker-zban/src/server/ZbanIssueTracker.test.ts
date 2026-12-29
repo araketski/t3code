@@ -45,6 +45,27 @@ it.effect("reads the issues of T3 project folders, and of no other folder on the
       });
     const root = yield* project("app");
     const secret = yield* project("secret");
+    // An issue filed on a branch, and later changed on a branch stacked on it.
+    const branch = yield* project("branch");
+    const stacked = yield* project("stacked");
+    for (const [folder, title, changed] of [
+      [stacked, "Branch one, changed", 2_000],
+      [branch, "Branch one", 1_000],
+    ] as const) {
+      const file = path.join(folder, ".zban", "app-dddddd.md");
+      yield* fileSystem.writeFileString(file, issue(title, "todo", ""));
+      yield* fileSystem.utimes(file, changed, changed);
+    }
+    yield* fileSystem.writeFileString(
+      path.join(branch, ".zban", "app-aaaaaa.md"),
+      issue("Open one, changed on a branch", "in-progress", "ui"),
+    );
+    // Damaged in the project folder, and whole on a branch.
+    yield* fileSystem.writeFileString(path.join(root, ".zban", "app-eeeeee.md"), "---\n");
+    yield* fileSystem.writeFileString(
+      path.join(branch, ".zban", "app-eeeeee.md"),
+      issue("Whole on a branch", "todo", ""),
+    );
     // Below a zban project without holding one: zban itself would search upward and read it.
     const nested = path.join(root, "nested");
     yield* fileSystem.makeDirectory(nested);
@@ -56,6 +77,8 @@ it.effect("reads the issues of T3 project folders, and of no other folder on the
 
     const tracker = yield* ZbanIssueTracker.make.pipe(
       Effect.provideService(ZbanProjects.ZbanProjects, {
+        worktrees: (folder, holds) =>
+          Effect.filter(folder === root ? [branch, stacked] : [], holds),
         list: Effect.succeed([
           { title: "App", root },
           { title: "Nested", root: nested },
@@ -124,6 +147,21 @@ it.effect("reads the issues of T3 project folders, and of no other folder on the
     expect(yield* Effect.flip(tracker.getIssue({ ...at(root), key: "APP-CCCCCC" }))).toMatchObject({
       reason: "not-found",
     });
+
+    // An issue that only worktrees hold is found by key, and linked where the merge will put it.
+    const unmerged = yield* tracker.getIssue({ ...at(root), key: "APP-DDDDDD" });
+    expect(unmerged.title).toBe("Branch one, changed");
+    expect(tracker.parseIssueUrl(new URL(unmerged.url))).toMatchObject({ scope: root });
+    expect(yield* list("open", { query: "app-dddddd" })).toEqual(["app-dddddd"]);
+    expect(yield* list("open", { query: "app-eeeeee" })).toEqual([]);
+    expect(yield* Effect.flip(tracker.getIssue({ ...at(root), key: "APP-EEEEEE" }))).toMatchObject({
+      reason: "failed",
+    });
+    const summaries = yield* tracker.getIssueSummaries!({
+      ...at(root),
+      keys: ["APP-AAAAAA", "APP-CCCCCC", "APP-DDDDDD", "app-dddddd"],
+    });
+    expect(summaries.map(({ title }) => title)).toEqual(["Open one", "Branch one, changed"]);
 
     // A project behind a symlink reads the links it hands out.
     const linked = yield* tracker.getIssue({ ...at(link), key: "APP-AAAAAA" });

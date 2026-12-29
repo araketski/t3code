@@ -10,5 +10,13 @@ export class ZbanProjects extends Context.Service<
       ReadonlyArray<{ readonly title: string; readonly root: string }>,
       IssueTrackerError
     >;
+    /**
+     * The same folder in those of the project's other worktrees where `holds` is true. It decides
+     * before git verifies a worktree, which is slow. Empty for a project without git.
+     */
+    readonly worktrees: (
+      root: string,
+      holds: (folder: string) => Effect.Effect<boolean>,
+    ) => Effect.Effect<ReadonlyArray<string>>;
   }
 >()("@t3tools/issue-tracker-zban/server/ZbanProjects") {}

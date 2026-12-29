@@ -7,6 +7,7 @@
  */
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import {
   CLOSED_STATUSES,
@@ -80,6 +81,12 @@ const STATUSES: Record<IssueListState, ReadonlyArray<IssueStatus>> = {
 
 type ZbanIssue = IssueSummary | IssueDetail;
 
+type ZbanCall<A> = (input: {
+  readonly directory: string;
+  readonly bin: string;
+  readonly signal: AbortSignal;
+}) => Promise<A>;
+
 function toState({ state, status }: ZbanIssue): IssueState {
   return state === "open"
     ? { category: "open", name: status }
@@ -129,7 +136,7 @@ function toTrackerError(operation: string, cause: unknown): IssueTrackerError {
       : code === "not_found"
         ? ([
             "not-found",
-            "This project's .zban/ has no such issue. It may exist only on another branch or worktree.",
+            "Neither this project's .zban/ nor its worktrees have such an issue. It may exist only on a branch that is not checked out.",
           ] as const)
         : (["failed", `zban could not read this project (${code ?? "unknown error"}).`] as const);
   return new IssueTrackerError({ tracker: ZBAN_KIND, operation, reason, detail, cause });
@@ -170,18 +177,20 @@ export const make = Effect.gen(function* () {
     ),
   );
 
+  const run = <A>(operation: string, directory: string, call: ZbanCall<A>) =>
+    Effect.tryPromise({
+      try: (signal) => call({ directory, bin: "zban", signal }),
+      catch: (cause) => toTrackerError(operation, cause),
+    });
+
   /**
-   * The one way to zban: a client names the scope, so it must be a T3 project's folder, and hold
+   * The way in for a scope: a client names the scope, so it must be a T3 project's folder, and hold
    * `.zban/` itself because zban would search the folders above it.
    */
   const read = Effect.fn("ZbanIssueTracker.read")(function* <A>(
     operation: string,
     scope: string,
-    call: (input: {
-      readonly directory: string;
-      readonly bin: string;
-      readonly signal: AbortSignal;
-    }) => Promise<A>,
+    call: ZbanCall<A>,
   ) {
     if (!(yield* folders).some(({ root }) => root === scope))
       return yield* failure(
@@ -189,10 +198,70 @@ export const make = Effect.gen(function* () {
         "failed",
         `${scope} is not a T3 project with a .zban/ folder, or another project's path differs only by case.`,
       );
-    return yield* Effect.tryPromise({
-      try: (signal) => call({ directory: scope, bin: "zban", signal }),
-      catch: (cause) => toTrackerError(operation, cause),
-    });
+    return yield* run(operation, scope, call);
+  });
+
+  /** When the folder's file of an issue last changed, or null without one. zban names it by key. */
+  const changedAt = (folder: string, key: string) =>
+    Effect.forEach([[], ["archive"]], (below) =>
+      fileSystem.stat(path.join(folder, ".zban", ...below, `${key}.md`)).pipe(
+        Effect.map(({ mtime }) => [
+          Option.match(mtime, { onNone: () => 0, onSome: (at) => at.getTime() }),
+        ]),
+        Effect.orElseSucceed((): number[] => []),
+      ),
+    ).pipe(Effect.map((times) => (times.flat().length === 0 ? null : Math.max(...times.flat()))));
+
+  /**
+   * The project's worktrees to read these issues from, each with its keys. A worktree serves the
+   * issues that the project's own folder lacks and of which it has the newest file. One that the
+   * folder holds but zban cannot read stays an error, not a branch's older copy.
+   */
+  const worktreesHolding = Effect.fn("ZbanIssueTracker.worktreesHolding")(function* (
+    scope: string,
+    keys: ReadonlyArray<string>,
+  ) {
+    const newest = new Map<string, { readonly folder: string; readonly changed: number }>();
+    const missing = yield* Effect.filter(keys, (key) =>
+      changedAt(scope, key).pipe(Effect.map((changed) => changed === null)),
+    );
+    if (missing.length === 0) return new Map<string, string[]>();
+    const changes = (folder: string) =>
+      Effect.forEach(missing, (key) =>
+        changedAt(folder, key).pipe(Effect.map((changed) => ({ key, folder, changed }))),
+      );
+    const folders = yield* projects.worktrees(scope, (folder) =>
+      Effect.zipWith(
+        holdsIssues(folder),
+        changes(folder),
+        (holds, found) => holds && found.some(({ changed }) => changed !== null),
+      ),
+    );
+    for (const { key, folder, changed } of (yield* Effect.forEach(folders, changes)).flat()) {
+      if (changed !== null && changed > (newest.get(key)?.changed ?? -1))
+        newest.set(key, { folder, changed });
+    }
+    return Map.groupBy(newest.keys(), (key) => newest.get(key)!.folder);
+  });
+
+  const summariesOf = Effect.fn("ZbanIssueTracker.summariesOf")(function* (
+    operation: string,
+    scope: string,
+    named: ReadonlyArray<string>,
+  ) {
+    const keys = [...new Set(named)];
+    const lookUp =
+      (wanted: ReadonlyArray<string>): ZbanCall<ReadonlyArray<IssueSummary>> =>
+      (at) =>
+        getIssues({ ...at, keys: wanted }).then(({ issues }) => issues);
+    const own = yield* read(operation, scope, lookUp(keys));
+    const missing = keys.filter((key) => !own.some(({ id }) => id === key));
+    const elsewhere = yield* Effect.forEach(
+      yield* worktreesHolding(scope, missing),
+      ([folder, held]) => run(operation, folder, lookUp(held)),
+      { concurrency: 4 },
+    );
+    return [...own, ...elsewhere.flat()].map((issue) => toSummary(scope, issue));
   });
 
   const api: StandaloneIssueTrackerApi = {
@@ -226,22 +295,23 @@ export const make = Effect.gen(function* () {
       const status = STATUSES[input.state];
       const search = input.query?.trim();
       const key = search?.toLowerCase();
-      const found = yield* read("listIssues", input.scope, async (at) => {
-        const { issues } = await listIssues({ ...at, status, search: search || undefined });
-        if (key === undefined || !isIssueKey(key))
-          return issues.map((issue) => toSummary(at.directory, issue));
-        // zban searches titles and bodies, never keys.
-        const named = await getIssues({ ...at, keys: [key] });
-        const byId = new Map(
-          [...issues, ...named.issues.filter((issue) => status.includes(issue.status))].map(
-            (issue) => [issue.id, issue],
-          ),
-        );
-        return [...byId.values()].map((issue) => toSummary(at.directory, issue));
-      });
+      const matching = yield* read("listIssues", input.scope, (at) =>
+        listIssues({ ...at, status, search: search || undefined }),
+      );
+      // zban searches titles and bodies, never keys.
+      const named =
+        key !== undefined && isIssueKey(key)
+          ? yield* summariesOf("listIssues", input.scope, [key])
+          : [];
+      const found = new Map(
+        [
+          ...matching.issues.map((issue) => toSummary(input.scope, issue)),
+          ...named.filter(({ state }) => input.state === "all" || state.category === input.state),
+        ].map((issue) => [issue.key, issue]),
+      );
       // Each call reads the whole folder anyway, so pages are cut here, after the label filter.
       const { cursor } = input;
-      const rest = found
+      const rest = [...found.values()]
         .filter((issue) => labelled(issue) && (cursor === undefined || positionOf(issue) < cursor))
         .sort((a, b) => (positionOf(a) < positionOf(b) ? 1 : -1));
       const items = rest.slice(0, input.limit);
@@ -254,23 +324,29 @@ export const make = Effect.gen(function* () {
 
     getIssueSummaries: Effect.fn("ZbanIssueTracker.getIssueSummaries")(function* (input) {
       const keys = input.keys.map((key) => key.toLowerCase()).filter(isIssueKey);
-      if (keys.length === 0) return [];
-      return yield* read("getIssueSummaries", input.scope, async (at) => {
-        const { issues } = await getIssues({ ...at, keys });
-        return issues.map((issue) => toSummary(at.directory, issue));
-      });
+      return keys.length === 0 ? [] : yield* summariesOf("getIssueSummaries", input.scope, keys);
     }),
 
     getIssue: Effect.fn("ZbanIssueTracker.getIssue")(function* (input) {
       const key = input.key.toLowerCase();
       if (!isIssueKey(key))
         return yield* failure("getIssue", "not-found", `${input.key} is not a zban key.`);
-      const issue = yield* read("getIssue", input.scope, async (at) => {
-        const shown = await getIssue({ ...at, key });
-        return { ...toSummary(at.directory, shown), body: shown.body };
-      });
+      const show: ZbanCall<IssueDetail> = (at) => getIssue({ ...at, key });
+      const issue = yield* read("getIssue", input.scope, show).pipe(
+        Effect.catchIf(
+          ({ reason }) => reason === "not-found",
+          (missing) =>
+            worktreesHolding(input.scope, [key]).pipe(
+              Effect.flatMap((held) => {
+                const [folder] = held.keys();
+                return folder === undefined ? Effect.fail(missing) : run("getIssue", folder, show);
+              }),
+            ),
+        ),
+      );
       return {
-        ...issue,
+        ...toSummary(input.scope, issue),
+        body: issue.body,
         viewer: null,
         viewerPermissions: READ_ONLY,
         states: [],
