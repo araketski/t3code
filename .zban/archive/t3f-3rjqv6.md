@@ -23,4 +23,4 @@ Tried and ruled out:
 - Building on the owner's Arch machine: node-pty then needed glibc 2.42, above upstream's 2.39 limit. Releases 6993 and 6994, built that way, also lacked the T3 Connect settings and were deleted.
 - Releasing from a pull request branch: GITHUB_TOKEN gets HTTP 403 when the commit's workflow files differ from main's.
 
-Not tested: the update of omair's app through its own Update button. It runs 6996.
+The owner also updated omair's arm64 app from 6996 to 6997 with its own Update button. That file matches the published one too.
