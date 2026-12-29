@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# @mara implements ADR-3
+set -euo pipefail
+
+repo=araketski/t3code
+upstream=pingdotgg/t3code
+
+usage() {
+  cat <<USAGE
+Build the fork's Linux AppImage and publish it as a prerelease on $repo.
+The installed app's updater then offers it.
+
+The version is the newest upstream nightly contained in HEAD, or the newest
+fork release if that is higher, with its last number raised by one.
+
+Usage: scripts/fork/build-release [--dry-run]
+  --dry-run  Print the version and stop before the build.
+  --help     Print this text.
+
+Needs a clean checkout whose HEAD is pushed to $repo.
+
+Examples:
+  dev build-release -- --dry-run
+  dev build-release
+USAGE
+}
+
+die() {
+  echo "build-release: $*" >&2
+  exit 1
+}
+
+dry_run=
+case "$#:${1-}" in
+  0:) ;;
+  1:--dry-run) dry_run=1 ;;
+  1:--help | 1:-h) usage; exit ;;
+  *) usage >&2; exit 2 ;;
+esac
+
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+
+[[ -z "$(git status --porcelain)" ]] || die "commit your changes first, the release is tagged on HEAD"
+head=$(git rev-parse HEAD)
+gh api "repos/$repo/commits/$head" --silent || die "push HEAD ($head) to $repo first"
+
+nightly='^v[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{8}\.[0-9]+$'
+
+upstream_tag=
+releases=$(gh api "repos/$upstream/releases?per_page=100" --jq '.[] | "\(.tag_name) \(.target_commitish)"')
+while read -r tag commit; do
+  [[ $tag =~ $nightly ]] || continue
+  # An unknown commit fails too: this clone has every commit HEAD contains.
+  if git merge-base --is-ancestor "$commit" HEAD 2>/dev/null; then
+    upstream_tag=$tag
+    break
+  fi
+done < <(sort -rV <<<"$releases")
+[[ -n $upstream_tag ]] || die "HEAD contains none of the last 100 upstream releases, merge upstream/main first"
+
+# Tags, not releases: a deleted release can leave its tag, and gh would publish on that old commit.
+fork_tags=$(git ls-remote --tags --refs "https://github.com/$repo" | sed 's|.*refs/tags/||')
+newest=$(printf '%s\n' "$upstream_tag" "$fork_tags" | grep -E "$nightly" | sort -V | tail -1)
+version=${newest#v}
+version=${version%.*}.$((${version##*.} + 1))
+echo "version $version (upstream $upstream_tag, commit $head)"
+[[ -z $dry_run ]] || exit 0
+
+T3CODE_DESKTOP_VERSION=$version dev build
+
+# The updater reads this manifest from the release, then downloads the AppImage it names.
+manifest=release/nightly-linux.yml
+grep -qxF "version: $version" "$manifest" || die "$manifest is not for $version"
+appimage=release/$(sed -n 's/^path: //p' "$manifest")
+[[ -f $appimage ]] || die "$appimage, named by $manifest, does not exist"
+
+gh release create "v$version" "$appimage" "$manifest" \
+  --repo "$repo" \
+  --target "$head" \
+  --prerelease \
+  --title "T3 Code fork $version" \
+  --notes "Upstream $upstream_tag plus the fork's changes, built from $head."
+
+curl -fsSL --retry 5 --retry-all-errors "https://github.com/$repo/releases/download/v$version/nightly-linux.yml" |
+  grep -qxF "version: $version" || die "the published nightly-linux.yml is not for $version"
+echo "published $version"

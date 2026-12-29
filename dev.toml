@@ -22,3 +22,6 @@ weight = "light"
 
 [task.checks]
 needs = ["check", { task = "check", variant = "assumptions" }]
+
+[task.build-release]
+run = "scripts/fork/build-release"
