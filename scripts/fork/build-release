@@ -74,22 +74,20 @@ if [[ -n $fork_tag && $head != "$main" ]]; then
 fi
 newest=$(printf '%s\n' "$upstream_tag" $fork_tag | sort -V | tail -1)
 version=${newest#v}
-version=${version%.*}.$((${version##*.} + 1))
+build=$((${version##*.} + 1))
+version=${version%.*}
+# A server that already holds upstream's build of a version would keep it instead of the fork's.
+while grep -q "^v$version\.$build " <<<"$releases"; do build=$((build + 1)); done
+version=$version.$build
 echo "version $version (upstream $upstream_tag, commit $head)"
 [[ -z $dry_run ]] || exit 0
 
-gh workflow run fork-release.yml --repo "$repo" --ref main -f "version=$version" -f "ref=$head" \
-  -f "notes=Upstream $upstream_tag plus the fork's changes, built from $head."
+run_url=$(gh workflow run fork-release.yml --repo "$repo" --ref main -f "version=$version" -f "ref=$head" \
+  -f "notes=Upstream $upstream_tag plus the fork's changes, built from $head.")
 
-run=
-for _ in {1..20}; do
-  sleep 3
-  run=$(gh run list --repo "$repo" --workflow fork-release.yml --json databaseId,displayTitle \
-    --jq "[.[] | select(.displayTitle == \"Fork release $version\")][0].databaseId // empty")
-  [[ -z $run ]] || break
-done
-[[ -n $run ]] || die "no run named \"Fork release $version\" appeared within 60 s"
-echo "https://github.com/$repo/actions/runs/$run"
+echo "$run_url"
+run=${run_url##*/}
+[[ $run =~ ^[0-9]+$ ]] || die "gh did not return the URL of the run it started, look for it on https://github.com/$repo/actions"
 timeout 75m gh run watch "$run" --repo "$repo" --exit-status --interval 30 >/dev/null ||
   die "run $run failed or took over 75 minutes: gh run view $run --repo $repo --log-failed"
 echo "published https://github.com/$repo/releases/tag/v$version"

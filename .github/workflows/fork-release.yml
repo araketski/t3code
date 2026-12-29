@@ -145,3 +145,15 @@ jobs:
             --title "T3 Code fork $VERSION" --notes "$NOTES" \
             T3-Code-Nightly-x86_64.AppImage T3-Code-Nightly-arm64.AppImage \
             "${manifests[@]}" "${archives[@]}" SHA256SUMS
+      # releases.atom does not always list the newest release first, so the updater also reads
+      # this pointer. release.yml keeps the same one upstream.
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: v${{ inputs.version }}
+        run: |
+          gh api "repos/$GH_REPO/releases/tags/$TAG" --jq '{tag_name, name, body}' > nightly.json
+          gh release view update-feed > /dev/null 2>&1 ||
+            gh release create update-feed --prerelease --latest=false --title "Update feed" \
+              --notes "The desktop updater reads this release to find the newest nightly. Do not delete it."
+          gh release upload update-feed nightly.json --clobber
