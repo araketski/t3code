@@ -6,7 +6,7 @@ import { use, type ReactNode } from "react";
 
 import type { useOpenIssueLink } from "~/lib/openIssueLink";
 import type { useProjects } from "~/state/entities";
-import { useLinkedIssueDetail } from "~/state/issues";
+import { issueEnvironment } from "~/state/issues";
 import { issueTrackerEnvironment } from "~/state/issueTrackers";
 import { useEnvironmentQuery } from "~/state/query";
 
@@ -32,9 +32,11 @@ interface ZbanIssueLinkProps {
  * so no click can hand it to a browser. Inside another link, a key is that link's label.
  */
 export function ZbanIssueLink(props: ZbanIssueLinkProps) {
-  const { environmentId, projectId, source } = props;
+  const { environmentId, projects, projectId, source } = props;
   const children = <MarkdownLinkContext value>{props.children}</MarkdownLinkContext>;
-  const reads = !use(MarkdownLinkContext) && ("url" in source || projectId !== undefined);
+  const reads =
+    !use(MarkdownLinkContext) &&
+    ("url" in source || projects.some(({ id, isScratch }) => id === projectId && !isScratch));
   const trackers = useEnvironmentQuery(
     reads ? issueTrackerEnvironment.connections({ environmentId, input: {} }) : null,
   ).data;
@@ -74,8 +76,16 @@ function FoundOrNext({
   const { environmentId, projects, projectId, trackers, copyMarkdown, openIssueLink } = props;
   const target = resolveIssueLinkTarget({ url, projects, trackers, preferredProjectId: projectId });
   // A summary, not the detail: a long message's keys are read together, and the panel reads its own.
-  const issue = useLinkedIssueDetail(environmentId, target?.ref);
-  if (target === null || issue === null) return <FirstFound {...props} urls={others} />;
+  // A server without zban summaries answers null, so the message keeps its plain text.
+  const issue = useEnvironmentQuery(
+    target && issueEnvironment.linked(environmentId, target.ref, [target.ref.tracker]),
+  );
+  if (target === null || issue.data === null)
+    return target === null || issue.isSuccess || issue.error !== null ? (
+      <FirstFound {...props} urls={others} />
+    ) : (
+      props.children
+    );
   const open = (event: { preventDefault: () => void; stopPropagation: () => void }) =>
     openIssueLink(
       {
