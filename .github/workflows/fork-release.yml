@@ -1,0 +1,147 @@
+name: Fork release
+run-name: Fork release ${{ inputs.version }}
+
+# @mara implements ADR-3
+# scripts/fork/build-release starts this. It builds the desktop app and the server for Linux
+# x64 and arm64 with upstream's release-desktop.yml and publishes them as a prerelease here.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        required: true
+        type: string
+      ref:
+        description: Full commit SHA to build and tag
+        required: true
+        type: string
+      notes:
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: fork-release
+
+jobs:
+  config:
+    name: Read T3 Connect public config
+    if: github.repository == 'araketski/t3code'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      T3CODE_CLERK_PUBLISHABLE_KEY: ${{ steps.config.outputs.T3CODE_CLERK_PUBLISHABLE_KEY }}
+      T3CODE_CLERK_JWT_TEMPLATE: ${{ steps.config.outputs.T3CODE_CLERK_JWT_TEMPLATE }}
+      T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: ${{ steps.config.outputs.T3CODE_CLERK_CLI_OAUTH_CLIENT_ID }}
+      T3CODE_RELAY_URL: ${{ steps.config.outputs.T3CODE_RELAY_URL }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ inputs.ref }}
+          sparse-checkout: /.env.example
+          sparse-checkout-cone-mode: false
+      # Without these values the app builds, but T3 Connect is missing from it.
+      - id: config
+        run: |
+          for name in T3CODE_CLERK_PUBLISHABLE_KEY T3CODE_CLERK_JWT_TEMPLATE T3CODE_CLERK_CLI_OAUTH_CLIENT_ID T3CODE_RELAY_URL; do
+            grep -E "^$name=.+" .env.example >> "$GITHUB_OUTPUT" || { echo "::error::.env.example has no $name"; exit 1; }
+          done
+
+  build_bundle:
+    name: Build JS bundle
+    needs: config
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env: ${{ needs.config.outputs }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=t3... --filter=@t3tools/web... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
+      - run: node scripts/update-release-package-versions.ts "$VERSION"
+        env:
+          VERSION: ${{ inputs.version }}
+      - run: vp run build:desktop:bundle
+      # release-desktop.yml moves this copy back, because uploads skip hidden files.
+      - run: cp apps/server/dist/client/.vite/manifest.json apps/server/dist/client/vite-manifest.release.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: js-bundle
+          path: |
+            apps/server/dist
+            apps/desktop/dist-electron
+            !apps/server/dist/client/**/*.map
+            !apps/desktop/dist-electron/**/*.map
+          if-no-files-found: error
+          retention-days: 1
+
+  linux:
+    name: Linux ${{ matrix.arch }}
+    needs: config
+    strategy:
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-24.04
+            rust_target: x86_64-unknown-linux-gnu
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            rust_target: aarch64-unknown-linux-gnu
+    uses: ./.github/workflows/release-desktop.yml
+    with:
+      label: Linux ${{ matrix.arch }}
+      runner: ${{ matrix.runner }}
+      platform: linux
+      target: AppImage
+      arch: ${{ matrix.arch }}
+      rust_target: ${{ matrix.rust_target }}
+      resource_key: linux-${{ matrix.arch }}
+      cli_archive: true
+      launch_check: true
+      bundle_job: Build JS bundle
+      version: ${{ inputs.version }}
+      ref: ${{ inputs.ref }}
+      release_channel: nightly
+      relay_client_tracing: false
+      clerk_publishable_key: ${{ needs.config.outputs.T3CODE_CLERK_PUBLISHABLE_KEY }}
+      clerk_jwt_template: ${{ needs.config.outputs.T3CODE_CLERK_JWT_TEMPLATE }}
+      clerk_cli_oauth_client_id: ${{ needs.config.outputs.T3CODE_CLERK_CLI_OAUTH_CLIENT_ID }}
+      relay_url: ${{ needs.config.outputs.T3CODE_RELAY_URL }}
+
+  publish:
+    name: Publish release
+    needs: [build_bundle, linux]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: "{desktop,cli}-linux-*"
+          merge-multiple: true
+          path: assets
+      # Updaters read nightly-linux*.yml and the AppImage it names. Servers read SHA256SUMS and
+      # the archive of their platform. gh publishes only after every upload succeeded.
+      - working-directory: assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          REF: ${{ inputs.ref }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          set -euo pipefail
+          archives=("t3-$VERSION-linux-x64.tar.gz" "t3-$VERSION-linux-arm64.tar.gz")
+          manifests=(nightly-linux.yml nightly-linux-arm64.yml)
+          sha256sum "${archives[@]}" | tee SHA256SUMS
+          for manifest in "${manifests[@]}"; do grep -qxF "version: $VERSION" "$manifest"; done
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$REF" --prerelease \
+            --title "T3 Code fork $VERSION" --notes "$NOTES" \
+            T3-Code-Nightly-x86_64.AppImage T3-Code-Nightly-arm64.AppImage \
+            "${manifests[@]}" "${archives[@]}" SHA256SUMS

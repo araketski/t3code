@@ -7,18 +7,20 @@ upstream=pingdotgg/t3code
 
 usage() {
   cat <<USAGE
-Build the fork's Linux AppImage and publish it as a prerelease on $repo.
-The installed app's updater then offers it.
+Release HEAD of the fork: start the "Fork release" workflow on $repo and wait for it.
+It builds the desktop app and the server for Linux x64 and arm64 and publishes them as
+a prerelease. The Update button of an installed fork build then offers it.
 
 The version is the newest upstream nightly contained in HEAD, or the newest
 fork release if that is higher, with its last number raised by one.
 
 Usage: scripts/fork/build-release [--dry-run]
-  --dry-run  Print the version and stop before the build.
+  --dry-run  Print the version and stop.
   --help     Print this text.
 
-Needs a clean checkout whose HEAD is pushed to $repo and contains its main.
+HEAD must be pushed to $repo and contain its main.
 On a branch, HEAD must also contain the last fork release.
+Uncommitted changes are not released.
 
 Examples:
   dev build-release -- --dry-run
@@ -42,13 +44,6 @@ esac
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 
 head=$(git rev-parse HEAD)
-require_unchanged() {
-  local now changes
-  now=$(git rev-parse HEAD)
-  changes=$(git status --porcelain)
-  [[ $now == "$head" && -z $changes ]] || die "the release is tagged on $head, but the checkout $1"
-}
-require_unchanged "has uncommitted changes"
 gh api "repos/$repo/commits/$head" --silent || die "push HEAD ($head) to $repo first"
 git fetch --quiet --no-tags "https://github.com/$repo" main
 main=$(git rev-parse FETCH_HEAD)
@@ -83,24 +78,18 @@ version=${version%.*}.$((${version##*.} + 1))
 echo "version $version (upstream $upstream_tag, commit $head)"
 [[ -z $dry_run ]] || exit 0
 
-# Inherited packager settings could reuse old bundles or write the build elsewhere.
-unset "${!T3CODE_DESKTOP_@}"
-T3CODE_DESKTOP_VERSION=$version dev build
+gh workflow run fork-release.yml --repo "$repo" --ref main -f "version=$version" -f "ref=$head" \
+  -f "notes=Upstream $upstream_tag plus the fork's changes, built from $head."
 
-# The updater reads this manifest from the release, then downloads the AppImage it names.
-manifest=release/nightly-linux.yml
-grep -qxF "version: $version" "$manifest" || die "$manifest is not for $version"
-appimage=release/$(sed -n 's/^path: //p' "$manifest")
-[[ -f $appimage ]] || die "$appimage, named by $manifest, does not exist"
-
-require_unchanged "changed during the build"
-gh release create "v$version" "$appimage" "$manifest" \
-  --repo "$repo" \
-  --target "$head" \
-  --prerelease \
-  --title "T3 Code fork $version" \
-  --notes "Upstream $upstream_tag plus the fork's changes, built from $head."
-
-curl -fsSL --retry 5 --retry-all-errors "https://github.com/$repo/releases/download/v$version/nightly-linux.yml" |
-  grep -qxF "version: $version" || die "the published nightly-linux.yml is not for $version"
-echo "published $version"
+run=
+for _ in {1..20}; do
+  sleep 3
+  run=$(gh run list --repo "$repo" --workflow fork-release.yml --json databaseId,displayTitle \
+    --jq "[.[] | select(.displayTitle == \"Fork release $version\")][0].databaseId // empty")
+  [[ -z $run ]] || break
+done
+[[ -n $run ]] || die "no run named \"Fork release $version\" appeared within 60 s"
+echo "https://github.com/$repo/actions/runs/$run"
+timeout 75m gh run watch "$run" --repo "$repo" --exit-status --interval 30 >/dev/null ||
+  die "run $run failed or took over 75 minutes: gh run view $run --repo $repo --log-failed"
+echo "published https://github.com/$repo/releases/tag/v$version"

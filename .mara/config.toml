@@ -9,7 +9,7 @@ include = ["docs/**/*.mara.md"]
 format_version = 1
 
 [code.languages.fork-scripts]
-include = ["scripts/fork/*"]
+include = ["scripts/fork/*", ".github/workflows/fork-release.yml"]
 comment_prefixes = ["#"]
 
 [rules]
