@@ -11,8 +11,8 @@ packages:
 # true = allowed to run build scripts; false mirrors the pnpm 10 behavior
 # where anything outside onlyBuiltDependencies was silently not built.
 allowBuilds:
-  # Its install script links a native program; the server runs the zban on PATH instead.
-  "@convesoft/zban": false
+  # Copies this platform's zban over the package's placeholder command, which tests would run.
+  "@convesoft/zban": true
   browser-tabs-lock: false
   bufferutil: false
   core-js: false

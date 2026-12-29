@@ -301,4 +301,32 @@ describe("groupIssues", () => {
     expect(group!.rows.map((row) => row.title)).toEqual(["Issue 5", "Issue 1"]);
     expect(issueFilterScopes(held, []).map((offered) => offered.input.scope)).toEqual([scope]);
   });
+
+  it("keeps issues of the same folder path on two servers apart, saved or answered", () => {
+    const zban = { ...github, tracker: "zban" as IssueTrackerKind, host: "zban" };
+    const page = (title: string) =>
+      answer({
+        trackers: [zban],
+        entries: [
+          entry({
+            key: "APP-K3X9MQ",
+            title,
+            tracker: zban.tracker,
+            host: zban.host,
+            scope: "/work/app",
+            url: "zban:///work/app/app-k3x9mq",
+          }),
+        ],
+      });
+    const saved = { ...page("There"), saved: true };
+    const held = holdIssuePages(
+      [
+        [environmentId, page("Here")],
+        ["env-2" as EnvironmentId, saved],
+      ],
+      new Map(),
+    );
+    const [group] = groupIssues(held, "", []);
+    expect(group!.rows.map((row) => row.title)).toEqual(["Here", "There"]);
+  });
 });

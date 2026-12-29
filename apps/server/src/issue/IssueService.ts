@@ -965,17 +965,14 @@ const make = Effect.gen(function* () {
     const key = select?.key?.trim();
     const prefix = key?.toLowerCase();
     const prefixed = key !== undefined && PREFIXED_KEY.test(key);
+    // A git host numbers its issues, so a prefix that spells its project's name means nothing.
+    const bound = supported.filter(({ tracker }) => registry.standaloneKinds.includes(tracker));
     const own =
       named === undefined
-        ? (supported.find((candidate) => prefix?.startsWith(`${candidate.scope.toLowerCase()}-`)) ??
-          (prefixed
-            ? yield* standaloneHolding(
-                key,
-                supported.filter((candidate) =>
-                  registry.standaloneKinds.includes(candidate.tracker),
-                ),
-              )
-            : supported[0]))
+        ? prefixed
+          ? (bound.find(({ scope }) => prefix?.startsWith(`${scope.toLowerCase()}-`)) ??
+            (yield* standaloneHolding(key, bound)))
+          : supported[0]
         : supported.find((candidate) => candidate.scope.toLowerCase() === named);
     if (own === undefined && named === undefined) {
       return yield* new IssueOperationError({

@@ -12,6 +12,7 @@ import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl
 
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { foldSearchText } from "@t3tools/shared/path";
+import { isWebUrl } from "@t3tools/shared/url";
 import { pullRequestFilterProjects } from "./pullRequestProjectFilter.ts";
 import { mergeIssueListPage } from "./state/issues.ts";
 import { sourceControlClients } from "./sourceControlClients.ts";
@@ -277,7 +278,10 @@ export function groupIssues(
     for (const entry of page.entries) {
       const key = issueTrackerKey(entry);
       const group = byTracker.get(key);
-      if (!group || ("saved" in page.answer && answered.has(issueScopeKey(entry)))) continue;
+      if (!group) continue;
+      // Without a web link the issue lives on its server, where another may use the same path.
+      const shared = isWebUrl(entry.url);
+      if (shared && "saved" in page.answer && answered.has(issueScopeKey(entry))) continue;
       // A tracker that cannot search is narrowed here instead.
       if (
         needle.length > 0 &&
@@ -287,8 +291,9 @@ export function groupIssues(
       )
         continue;
       // Environments holding the same repository answer the same issue; the first one keeps it.
-      if (listed.has(entry.url)) continue;
-      listed.add(entry.url);
+      const identity = shared ? entry.url : `${environmentId} ${entry.url}`;
+      if (listed.has(identity)) continue;
+      listed.add(identity);
       group.rows.push({ ...entry, environmentId });
     }
     for (const error of page.errors) {

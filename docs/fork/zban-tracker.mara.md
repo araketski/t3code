@@ -33,7 +33,7 @@ A thread in a worktree reads the project folder's issues. An issue that exists o
 
 T3 Code ignores the case of a scope, so two projects whose paths differ only by case are both refused; otherwise each could show the other's issues.
 
-The tracker reads through the typed functions of `@convesoft/zban` and runs the zban on the server's PATH, as T3 Code runs gh or glab. The desktop build then packs no second native program, and issues are read by the version that wrote them.
+The tracker reads through the typed functions of `@convesoft/zban` and runs the zban on the server's PATH, as T3 Code runs gh or glab. The desktop build then packs no second native program, and issues are read by the version that wrote them. zban does not run on Windows and its package does not install there, so neither does this fork.
 
 Non-goals: writing issues; binding a project without a choice in Settings.
 

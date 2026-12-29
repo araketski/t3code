@@ -939,7 +939,8 @@ describe("IssueService with a standalone tracker", () => {
         standalone: { ...linear.standalone, local: true },
       };
       const service = yield* makeService({
-        projects: [project({ id: "web", repository: "acme/web" })],
+        // The repository's name matches the key's prefix, which says nothing about a git host's issues.
+        projects: [project({ id: "web", repository: "app" })],
         trackers: [fakeTracker(), local],
         bindings: {
           ["web" as ProjectId]: {
