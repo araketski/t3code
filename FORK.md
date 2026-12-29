@@ -6,19 +6,19 @@ This fork is upstream [T3 Code](https://github.com/pingdotgg/t3code) plus featur
 
 - Put fork work in fork-owned paths: new packages, `scripts/fork/`, `docs/fork/`, `FORK.md`, `dev.toml`, `.zban/`, `.mara/`. Edit an upstream file only where the feature needs it, such as one registry line, and keep that edit minimal.
 - Leave `t3.json` and upstream's skills in `.agents/skills/` unchanged.
-- `origin` is `araketski/t3code`. `upstream` is `pingdotgg/t3code`, fetch only. `gh` defaults to the fork. Never open a pull request, issue or comment on `pingdotgg/t3code`.
+- `origin` is `araketski/t3code`. `upstream` is `pingdotgg/t3code`, fetch only. Never open a pull request, issue or comment on `pingdotgg/t3code`. A fresh clone with both remotes makes `gh` default to `upstream`, so run `gh repo set-default araketski/t3code` once per clone, check `gh repo set-default --view` prints `araketski/t3code` before any `gh` write, and pass `--repo araketski/t3code` to `gh pr create`.
 
 ## Commands
 
 `dev.toml` declares these, and `dev list` shows them. In a fresh checkout, run `dev setup`. `dev doctor` names missing programs. `dev` needs `vp` on `PATH` (`. ~/.config/vite-plus/env`).
 
-| Command                           | Tools and environment                                                                                             | Duration                      | Tests run         | Report format and path if any                                     |
-| --------------------------------- | ----------------------------------------------------------------------------------------------------------------- | ----------------------------- | ----------------- | ----------------------------------------------------------------- |
-| `dev build`                       | `vp`, Rust, AppImage tooling. Sets `T3CODE_DESKTOP_UPDATE_REPOSITORY=araketski/t3code`                            | Not run yet (t3f-3rjqv6)      | No                | AppImage and `nightly-linux.yml`/`latest-linux.yml` in `release/` |
-| `dev test`                        | `vp` (Vitest)                                                                                                     | Full suite, not run in setup  | Yes               | Console                                                           |
-| `dev check`                       | `vp run check:changed`: format, lint, knip, i18n, type check and nearby tests of the files changed against `main` | About 50 s for a small change | Nearby tests only | Console                                                           |
-| `dev check --variant assumptions` | `zban check`, `mara project validate`                                                                             | Under 1 s                     | No                | Console                                                           |
-| `dev checks`                      | `check` and `check --variant assumptions`                                                                         | About 50 s                    | Nearby tests only | Console                                                           |
+| Command                           | Tools and environment                                                                                                                                                                       | Duration                      | Tests run         | Report format and path if any                                     |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- | ----------------- | ----------------------------------------------------------------- |
+| `dev build`                       | `vp`, Rust, AppImage tooling. Sets `T3CODE_DESKTOP_UPDATE_REPOSITORY=araketski/t3code`                                                                                                      | Not run yet (t3f-3rjqv6)      | No                | AppImage and `nightly-linux.yml`/`latest-linux.yml` in `release/` |
+| `dev test`                        | `vp` (Vitest)                                                                                                                                                                               | Full suite, not run in setup  | Yes               | Console                                                           |
+| `dev check`                       | `vp run check:changed`: format, lint, knip, i18n, type check and nearby tests of the files changed against `origin/main` (pinned, so a sync branch also checks upstream's incoming changes) | About 50 s for a small change | Nearby tests only | Console                                                           |
+| `dev check --variant assumptions` | `zban check`, `mara project validate`                                                                                                                                                       | Under 1 s                     | No                | Console                                                           |
+| `dev checks`                      | `check` and `check --variant assumptions`                                                                                                                                                   | About 50 s                    | Nearby tests only | Console                                                           |
 
 Run one test file with `dev test -- <path>`. Upstream's rule stands: do not run the full suite unless asked, and the fork has no CI to run it either.
 
@@ -41,7 +41,7 @@ Run one test file with `dev test -- <path>`. Upstream's rule stands: do not run 
 - Work in a worktree on a branch next to the main checkout (`../t3code.<topic>`), as upstream's AGENTS.md asks. Remove it after its pull request lands.
 - Commit style: Conventional Commits, as upstream.
 - Default hand-in: a pull request on `araketski/t3code` against `main`, ready for review. The fork has no CI, so the hand-in lists `dev checks` output and the review verdict.
-- Upstream syncs: branch `sync/upstream-<YYYYMMDD>` from `main`, `git merge upstream/main`, resolve conflicts, run `dev checks`, open a pull request (ADR-2). Never rebase or force-push `main`.
+- Upstream syncs: branch `sync/upstream-<YYYYMMDD>` from `main`, `git merge upstream/main`, resolve conflicts, `git fetch origin`, run `dev checks`, open a pull request (ADR-2). Never rebase or force-push `main`.
 - Review: every pull request head gets an independent review before merge. Exempt: changes to `.zban/` only, and upstream sync pull requests without conflicts. Sensitive paths, where any change gets `thermo-nuclear-review`: `apps/desktop/src/updates/`, `scripts/build-desktop-artifact.ts`, `packages/issue-tracker-zban/`, `dev.toml`, `scripts/fork/`, and anything touching authentication, secrets or credentials.
 - Temporary files: never hardcode `/tmp`; use writable disk-backed `$TMPDIR` (otherwise `mkdir -p -m 700 "$HOME/.tmp"` and export `TMPDIR="$HOME/.tmp"`), create scratch dirs with `mktemp -d "$TMPDIR/agent.XXXXXXXX"`, prefer `$XDG_RUNTIME_DIR` for Unix sockets, and remove your own temp files when done.
 

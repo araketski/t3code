@@ -14,7 +14,7 @@ env = { T3CODE_DESKTOP_UPDATE_REPOSITORY = "araketski/t3code" }
 run = "vp test run"
 
 [task.check]
-run = "vp run check:changed"
+run = "vp run check:changed origin/main"
 
 [task.check.variant.assumptions]
 run = ["zban check", "mara project validate"]
