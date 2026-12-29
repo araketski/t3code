@@ -295,22 +295,27 @@ const make = Effect.gen(function* () {
   const resolveStandaloneBindings = Effect.fn("IssueService.resolveStandaloneBindings")(function* (
     binding: IssueTrackerProjectBinding | undefined,
   ) {
-    if (binding === undefined) return [];
+    const none = { local: false, scopes: [] };
+    if (binding === undefined) return none;
     const api = yield* registry.get(binding.tracker);
-    if (api === null || !isStandaloneIssueTracker(api)) return [];
+    if (api === null || !isStandaloneIssueTracker(api)) return none;
     const host = api.standalone.host;
     const accountId = binding.accountId ?? null;
-    return issueTrackerBindingScopes(binding).map((scope) => ({
-      tracker: binding.tracker,
-      host,
-      scope,
-      accountId,
-    }));
+    return {
+      local: api.standalone.local === true,
+      scopes: issueTrackerBindingScopes(binding).map((scope) => ({
+        tracker: binding.tracker,
+        host,
+        scope,
+        accountId,
+      })),
+    };
   });
 
   /**
    * Where a project's issues live: its bound standalone tracker, its git host's, or both. The
-   * tracker bound in Settings leads, as the one the user chose for the project.
+   * tracker bound in Settings leads, as the one the user chose for the project. A local tracker
+   * comes last: its issues are read-only, so new ones still go to the git host.
    */
   const resolveProjectTracker = (
     project: OrchestrationProjectShell,
@@ -320,10 +325,13 @@ const make = Effect.gen(function* () {
       ? Effect.succeed(project.repositoryIdentity)
       : repositoryIdentities.resolve(project.workspaceRoot).pipe(Effect.orElseSucceed(() => null))
     ).pipe(
-      Effect.zipWith(resolveStandaloneBindings(binding), (repositoryIdentity, standalone) => [
-        ...standalone,
-        ...resolveGitHostBindings({ ...project, repositoryIdentity }),
-      ]),
+      Effect.zipWith(
+        resolveStandaloneBindings(binding),
+        (repositoryIdentity, { local, scopes }) => {
+          const gitHost = resolveGitHostBindings({ ...project, repositoryIdentity });
+          return local ? [...gitHost, ...scopes] : [...scopes, ...gitHost];
+        },
+      ),
     );
 
   const listProjects = (filter: {

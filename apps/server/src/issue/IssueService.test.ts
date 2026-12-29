@@ -953,6 +953,8 @@ describe("IssueService with a standalone tracker", () => {
       expect(yield* service.projectScope("web" as ProjectId, { key: "APP-K3X9MQ" })).toMatchObject({
         scope: "/work/two",
       });
+      // Local issues are read-only, so one filed without a scope goes to the git host.
+      expect(yield* service.projectScope("web" as ProjectId, {})).toMatchObject({ scope: "app" });
     }).pipe(Effect.scoped),
   );
 
