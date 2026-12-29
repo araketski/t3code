@@ -187,8 +187,8 @@ function toIssueError(operation: string): (error: IssueTrackerError) => IssueErr
         });
 }
 
-/** A key naming its team or project, like ENG-7; git hosts number their issues. */
-const PREFIXED_KEY = /^[a-z][a-z0-9_]*-\d+$/i;
+/** A key naming its team or project, like ENG-7 or zban's app-k3x9mq; git hosts number their issues. */
+const PREFIXED_KEY = /^[a-z][a-z0-9_]*-[a-z0-9]+$/i;
 
 const isNotFound = (error: IssueError) =>
   error._tag === "IssueOperationError" && error.reason === "not-found";

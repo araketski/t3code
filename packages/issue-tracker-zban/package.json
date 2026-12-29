@@ -1,0 +1,22 @@
+{
+  "name": "@t3tools/issue-tracker-zban",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./shared/zban": "./src/shared/zban.ts",
+    "./server/ZbanProjects": "./src/server/ZbanProjects.ts",
+    "./server/driver": "./src/server/driver.ts"
+  },
+  "dependencies": {
+    "@t3tools/contracts": "workspace:*",
+    "@t3tools/shared": "workspace:*",
+    "@t3tools/source-control-core": "workspace:*",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@effect/platform-node": "catalog:",
+    "@effect/vitest": "catalog:",
+    "@types/node": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

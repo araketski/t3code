@@ -1,6 +1,6 @@
 ---
 title: Read-only zban issue tracker package
-status: todo
+status: in-progress
 type: feature
 created_at: 2026-12-29T20:06:03Z
 ---

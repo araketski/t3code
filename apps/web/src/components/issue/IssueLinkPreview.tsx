@@ -12,7 +12,7 @@ import { textDirection } from "~/textDirection";
 import { PullRequestActorAvatar } from "../pullRequest/pullRequestPresentation";
 import { PreviewCard, PreviewCardPopup, PreviewCardTrigger } from "../ui/preview-card";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { issueStatePresentation } from "./issuePresentation";
+import { issueStatePresentation, showsIssueAuthor } from "./issuePresentation";
 
 export interface IssueLinkPreviewTarget {
   readonly environmentId: EnvironmentId;
@@ -104,9 +104,13 @@ function IssuePreviewCardBody({ detail }: { detail: IssueDetail }) {
         {detail.title}
       </p>
       <div className="mt-2 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-        <PullRequestActorAvatar actor={author} className="size-4" />
-        <span className="min-w-0 truncate">{authorLabel}</span>
-        <span aria-hidden>·</span>
+        {showsIssueAuthor(detail) ? (
+          <>
+            <PullRequestActorAvatar actor={author} className="size-4" />
+            <span className="min-w-0 truncate">{authorLabel}</span>
+            <span aria-hidden>·</span>
+          </>
+        ) : null}
         <span className="shrink-0">
           <T>
             opened <Var>{createdAt}</Var>

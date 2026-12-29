@@ -5,6 +5,7 @@ import { ExternalLinkIcon } from "lucide-react";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
+import { isWebUrl } from "@t3tools/shared/url";
 
 import { Button } from "../ui/button";
 import { PullRequestDetailTitleRow } from "../pullRequest/PullRequestDetailLayout";
@@ -14,7 +15,7 @@ import {
   PullRequestLabelChip,
   PullRequestMetaLine,
 } from "../pullRequest/pullRequestPresentation";
-import { IssueStateGlyph, issueTrackerPresentation } from "./issuePresentation";
+import { IssueStateGlyph, issueTrackerPresentation, showsIssueAuthor } from "./issuePresentation";
 
 /** The issue panel while its detail loads, showing what the list row already knows. */
 export function IssueDetailGhost({ seed }: { seed?: IssueListEntry | null }) {
@@ -41,21 +42,23 @@ export function IssueDetailGhost({ seed }: { seed?: IssueListEntry | null }) {
               <tracker.Icon aria-hidden className="mr-1 inline size-3 align-[-2px]" />
               {seed.scope}
             </span>
-            <Button
-              size="icon-xs"
-              variant="ghost"
-              aria-label={gt`Open on ${{ provider: tracker.providerName }}`}
-              render={<a href={seed.url} target="_blank" rel="noopener noreferrer" />}
-            >
-              <ExternalLinkIcon aria-hidden className="size-3.5" />
-            </Button>
+            {isWebUrl(seed.url) ? (
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                aria-label={gt`Open on ${{ provider: tracker.providerName }}`}
+                render={<a href={seed.url} target="_blank" rel="noopener noreferrer" />}
+              >
+                <ExternalLinkIcon aria-hidden className="size-3.5" />
+              </Button>
+            ) : null}
           </PullRequestDetailTitleRow>
           {/* Leaves room for the edit button, so the title wraps the same once loaded. */}
           <h2 className="pr-7 text-base font-semibold leading-snug" dir={textDirection(seed.title)}>
             {seed.title}
           </h2>
           <PullRequestMetaLine className="text-xs text-muted-foreground">
-            <PullRequestActorLabel actor={seed.author} />
+            {showsIssueAuthor(seed) ? <PullRequestActorLabel actor={seed.author} /> : null}
             <span>
               <T>
                 opened <Var>{formatRelativeTimeLabel(seed.createdAt, messages)}</Var>

@@ -919,11 +919,12 @@ describe("IssueService with a standalone tracker", () => {
         bindings: { ["notes" as ProjectId]: { tracker: LINEAR, scope: "ENG" } },
       });
 
-      // ENG-7 names a Linear team, not a GitHub issue number, so acme/web's GitHub is the wrong tracker.
-      const scope = yield* service
-        .projectScope("web" as ProjectId, { key: "ENG-7" })
-        .pipe(Effect.result);
-      expect(scope).not.toMatchObject({ _tag: "Success", success: { tracker: GITHUB } });
+      // ENG-7 names a Linear team and APP-K3X9MQ a zban issue, not a GitHub issue number, so
+      // acme/web's GitHub is the wrong tracker.
+      for (const key of ["ENG-7", "APP-K3X9MQ"]) {
+        const scope = yield* service.projectScope("web" as ProjectId, { key }).pipe(Effect.result);
+        expect(scope).not.toMatchObject({ _tag: "Success", success: { tracker: GITHUB } });
+      }
     }).pipe(Effect.scoped),
   );
 

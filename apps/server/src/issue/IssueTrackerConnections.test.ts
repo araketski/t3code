@@ -43,6 +43,27 @@ const readSecrets = Effect.gen(function* () {
   return Object.fromEntries(pairs);
 });
 
+const layerWith = (tracker: StandaloneIssueTrackerApi) => {
+  const configLayer = ServerConfig.layerTest(process.cwd(), {
+    prefix: "t3-issue-tracker-connections-test-",
+  });
+  return IssueTrackerConnections.layer.pipe(
+    Layer.provideMerge(IssueTrackerBindings.layer),
+    Layer.provideMerge(ServerSecretStore.layer),
+    Layer.provideMerge(
+      Layer.mergeAll(
+        SqlitePersistence.layerMemory,
+        configLayer,
+        Layer.succeed(
+          IssueTrackerRegistry.IssueTrackerRegistry,
+          IssueTrackerRegistry.fromTrackers([tracker]),
+        ),
+      ),
+    ),
+    Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  );
+};
+
 describe("IssueTrackerConnections", () => {
   it.effect("keeps each account's key and bindings apart, and no key past its account", () => {
     let probing = Deferred.makeUnsafe<void>();
@@ -90,24 +111,6 @@ describe("IssueTrackerConnections", () => {
               { account: `user-${token}`, scopes: [] },
             ),
     };
-    const configLayer = ServerConfig.layerTest(process.cwd(), {
-      prefix: "t3-issue-tracker-connections-test-",
-    });
-    const layer = IssueTrackerConnections.layer.pipe(
-      Layer.provideMerge(IssueTrackerBindings.layer),
-      Layer.provideMerge(ServerSecretStore.layer),
-      Layer.provideMerge(
-        Layer.mergeAll(
-          SqlitePersistence.layerMemory,
-          configLayer,
-          Layer.succeed(
-            IssueTrackerRegistry.IssueTrackerRegistry,
-            IssueTrackerRegistry.fromTrackers([tracker]),
-          ),
-        ),
-      ),
-      Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-    );
     return Effect.gen(function* () {
       const connections = yield* IssueTrackerConnections.IssueTrackerConnections;
       yield* connections.connect({ tracker: LINEAR, token: "work" });
@@ -194,6 +197,52 @@ describe("IssueTrackerConnections", () => {
       yield* (yield* SqlClient.SqlClient)`DROP TABLE issue_tracker_accounts`;
       yield* Effect.flip(connections.connect({ tracker: LINEAR, token: "home", addAccount: true }));
       expect(Object.keys(yield* readSecrets)).toHaveLength(1);
-    }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(layerWith(tracker)));
+  });
+
+  it.effect("connects a local tracker without a credential, and keeps none a client sends", () => {
+    const ZBAN = IssueTrackerKind.make("zban");
+    const tracker: StandaloneIssueTrackerApi = {
+      kind: ZBAN,
+      capabilities: {
+        create: false,
+        edit: false,
+        comment: false,
+        labels: false,
+        assignees: false,
+        reactions: false,
+        templates: false,
+        linkedPullRequests: false,
+        events: false,
+        search: true,
+      },
+      standalone: {
+        tracker: ZBAN,
+        displayName: "zban",
+        host: "zban",
+        scopeNoun: "folder",
+        local: true,
+        credential: { label: "Nothing to enter", helpUrl: null },
+      },
+      getViewer: unexpectedTrackerCall("getViewer"),
+      listIssues: unexpectedTrackerCall("listIssues"),
+      getIssue: unexpectedTrackerCall("getIssue"),
+      getComments: unexpectedTrackerCall("getComments"),
+      parseIssueUrl: () => null,
+      probeCredential: () =>
+        Effect.succeed({ account: "me", scopes: [{ key: "/work/app", name: "app" }] }),
+    };
+    return Effect.gen(function* () {
+      const connections = yield* IssueTrackerConnections.IssueTrackerConnections;
+      const connected = { connected: true, account: "me", scopes: [{ key: "/work/app" }] };
+      expect((yield* connections.list).trackers).toMatchObject([connected]);
+      const binding = { tracker: ZBAN, scope: "/work/app" };
+      yield* connections.bindProject({ projectId: "app" as ProjectId, binding });
+      for (const token of ["typed anyway", null]) {
+        expect(yield* connections.connect({ tracker: ZBAN, token })).toMatchObject(connected);
+      }
+      expect(yield* readSecrets).toEqual({});
+      expect((yield* connections.list).bindings).toEqual({ app: binding });
+    }).pipe(Effect.provide(layerWith(tracker)));
   });
 });
