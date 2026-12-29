@@ -50,8 +50,9 @@ releases=$(gh api "repos/$upstream/releases?per_page=100" --jq '.[] | select(.dr
 tag=$(grep -E '^v[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{8}\.[0-9]+$' <<<"$releases" | sort -rV | sed -n 1p) ||
   die "found no nightly in the last 100 upstream releases"
 # The tag, not the release's target_commitish, which GitHub ignores when the tag already exists.
-git fetch --quiet --no-tags "https://github.com/$upstream" "refs/tags/$tag:refs/tags/$tag"
-commit=$(git rev-parse "refs/tags/$tag^{commit}")
+# Kept apart from the fork's own tags, because upstream can reach a number the fork has used.
+git fetch --quiet --no-tags "https://github.com/$upstream" "+refs/tags/$tag:refs/sync-upstream/tags/$tag"
+commit=$(git rev-parse "refs/sync-upstream/tags/$tag^{commit}")
 
 if git merge-base --is-ancestor "$commit" "$main"; then
   echo "up to date: main contains $tag"
@@ -95,12 +96,12 @@ dev checks </dev/null || die "$tag merged without conflicts, but the checks fail
 
 workflows=$(git diff --name-only --diff-filter=A "$main" HEAD -- .github/workflows)
 merged=$(git rev-parse HEAD)
-# Force: a run that was cut off after its push left this branch without a pull request.
-git push --quiet --force "git@github.com:$repo.git" "$branch"
-# Clean up first, so that a run cut off from here on cannot leave a worktree that blocks later syncs.
+# Clean up first: from here on only GitHub can fail, and then the next run starts over.
 cd "$checkout"
 git worktree remove --force "$worktree"
 git branch --quiet -D "$branch"
+# Force: a run that was cut off after its push left this branch without a pull request.
+git push --quiet --force "git@github.com:$repo.git" "$merged:refs/heads/$branch"
 
 url=$(gh pr create --repo "$repo" --base main --head "$branch" --title "chore(sync): merge upstream $tag" --body "## Why
 
