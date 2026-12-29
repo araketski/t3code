@@ -928,6 +928,33 @@ describe("IssueService with a standalone tracker", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("finds a local tracker's key in whichever bound folder holds it", () =>
+    Effect.gen(function* () {
+      const linear = fakeStandaloneTracker({
+        getIssueSummaries: ({ scope, keys }) =>
+          Effect.succeed(scope === "/work/two" ? keys.map((key) => issue(key)) : []),
+      });
+      const local: StandaloneIssueTrackerApi = {
+        ...linear,
+        standalone: { ...linear.standalone, local: true },
+      };
+      const service = yield* makeService({
+        projects: [project({ id: "web", repository: "acme/web" })],
+        trackers: [fakeTracker(), local],
+        bindings: {
+          ["web" as ProjectId]: {
+            tracker: LINEAR,
+            scope: "/work/one",
+            additionalScopes: ["/work/two"],
+          },
+        },
+      });
+      expect(yield* service.projectScope("web" as ProjectId, { key: "APP-K3X9MQ" })).toMatchObject({
+        scope: "/work/two",
+      });
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("reads another team's key from a project bound to a named account", () =>
     Effect.gen(function* () {
       const service = yield* makeService({

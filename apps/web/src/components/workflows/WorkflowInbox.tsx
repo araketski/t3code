@@ -25,6 +25,7 @@ import {
   type WorkflowStep,
   WorkflowRequestError,
 } from "@t3tools/contracts/workflow";
+import { isWebUrl } from "@t3tools/shared/url";
 import { useMessages, part, plural, T, useGT, Var } from "gt-react";
 import {
   ArrowLeftIcon,
@@ -2044,7 +2045,7 @@ function LinkedViewer({
             <Maximize2Icon />
           </Button>
         )}
-        {reference?.url == null ? null : (
+        {reference?.url == null || !isWebUrl(reference.url) ? null : (
           <Button
             size="icon-xs"
             variant="ghost"

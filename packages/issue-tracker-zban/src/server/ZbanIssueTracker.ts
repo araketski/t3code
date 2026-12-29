@@ -14,7 +14,9 @@ import {
   getIssues,
   isIssueKey,
   type IssueDetail,
+  type IssueStatus,
   type IssueSummary,
+  issueUrl,
   listIssues,
   OPEN_STATUSES,
   parseIssueUrl,
@@ -23,6 +25,7 @@ import {
 import type {
   IssueCapabilities,
   IssueLabel,
+  IssueListState,
   IssueState,
   StandaloneIssueTrackerDescriptor,
 } from "@t3tools/contracts/issue";
@@ -69,7 +72,7 @@ const READ_ONLY = {
   assignees: false,
 };
 
-const STATUSES = {
+const STATUSES: Record<IssueListState, ReadonlyArray<IssueStatus>> = {
   open: OPEN_STATUSES,
   closed: CLOSED_STATUSES,
   all: [...OPEN_STATUSES, ...CLOSED_STATUSES],
@@ -93,12 +96,13 @@ function toLabels({ type, priority, tags }: ZbanIssue): ReadonlyArray<IssueLabel
   return [...names].map((name) => ({ name, color: null }));
 }
 
-function toSummary(issue: ZbanIssue): TrackerIssueSummary {
+/** The link names the project's own folder; zban's names the one a symlink leads to. */
+function toSummary(directory: string, issue: ZbanIssue): TrackerIssueSummary {
   return {
     key: issue.id.toUpperCase(),
     displayKey: issue.id,
     title: issue.title,
-    url: issue.url,
+    url: issueUrl({ directory, key: issue.id }),
     author: null,
     state: toState(issue),
     createdAt: issue.created_at,
@@ -116,14 +120,23 @@ const failure = (operation: string, reason: IssueTrackerError["reason"], detail:
 
 function toTrackerError(operation: string, cause: unknown): IssueTrackerError {
   const code = cause instanceof ZbanError ? cause.code : null;
-  return new IssueTrackerError({
-    tracker: ZBAN_KIND,
-    operation,
-    reason: code === "unavailable" ? "missing-tool" : code === "not_found" ? "not-found" : "failed",
-    detail: cause instanceof Error ? cause.message : "zban could not be read.",
-    cause,
-  });
+  const [reason, detail] =
+    code === "unavailable"
+      ? ([
+          "missing-tool",
+          "The zban program could not be run. Install it on the server's PATH.",
+        ] as const)
+      : code === "not_found"
+        ? ([
+            "not-found",
+            "This project's .zban/ has no such issue. It may exist only on another branch or worktree.",
+          ] as const)
+        : (["failed", `zban could not read this project (${code ?? "unknown error"}).`] as const);
+  return new IssueTrackerError({ tracker: ZBAN_KIND, operation, reason, detail, cause });
 }
+
+/** Newest first. The key orders issues of the same second, so a page can end between them. */
+const positionOf = (issue: TrackerIssueSummary) => `${issue.createdAt} ${issue.displayKey}`;
 
 // @mara implements REQ-ZBAN-ISSUES
 // @mara implements ADR-5
@@ -139,6 +152,25 @@ export const make = Effect.gen(function* () {
       .pipe(Effect.orElseSucceed(() => false));
 
   /**
+   * T3 ignores the case of a scope, so two folders that differ only by case would show each
+   * other's issues. Neither is offered.
+   */
+  const folders = projects.list.pipe(
+    Effect.flatMap((listed) =>
+      Effect.filter(
+        listed.filter(
+          ({ root }) =>
+            !listed.some(
+              (other) => other.root !== root && other.root.toLowerCase() === root.toLowerCase(),
+            ),
+        ),
+        ({ root }) => holdsIssues(root),
+        { concurrency: 8 },
+      ),
+    ),
+  );
+
+  /**
    * The one way to zban: a client names the scope, so it must be a T3 project's folder, and hold
    * `.zban/` itself because zban would search the folders above it.
    */
@@ -151,12 +183,11 @@ export const make = Effect.gen(function* () {
       readonly signal: AbortSignal;
     }) => Promise<A>,
   ) {
-    const known = (yield* projects.list).some(({ root }) => root === scope);
-    if (!known || !(yield* holdsIssues(scope)))
+    if (!(yield* folders).some(({ root }) => root === scope))
       return yield* failure(
         operation,
         "failed",
-        `${scope} is not a T3 project with a .zban/ folder.`,
+        `${scope} is not a T3 project with a .zban/ folder, or another project's path differs only by case.`,
       );
     return yield* Effect.tryPromise({
       try: (signal) => call({ directory: scope, bin: "zban", signal }),
@@ -177,12 +208,9 @@ export const make = Effect.gen(function* () {
     },
 
     probeCredential: Effect.fn("ZbanIssueTracker.probeCredential")(function* () {
-      const found = yield* Effect.filter(yield* projects.list, ({ root }) => holdsIssues(root), {
-        concurrency: 8,
-      });
       return {
         account: viewer,
-        scopes: found.map(({ title, root }) => ({ key: root, name: title })),
+        scopes: (yield* folders).map(({ title, root }) => ({ key: root, name: title })),
       };
     }),
 
@@ -195,55 +223,54 @@ export const make = Effect.gen(function* () {
       const labelled = (issue: TrackerIssueSummary) =>
         wanted.every((name) => issue.labels.some((label) => label.name === name));
 
-      // zban searches titles and bodies, never keys.
-      const key = input.query?.trim().toLowerCase();
-      if (key !== undefined && isIssueKey(key)) {
-        const { issues } = yield* read("listIssues", input.scope, (at) =>
-          getIssues({ ...at, keys: [key] }),
+      const status = STATUSES[input.state];
+      const search = input.query?.trim();
+      const key = search?.toLowerCase();
+      const found = yield* read("listIssues", input.scope, async (at) => {
+        const { issues } = await listIssues({ ...at, status, search: search || undefined });
+        if (key === undefined || !isIssueKey(key))
+          return issues.map((issue) => toSummary(at.directory, issue));
+        // zban searches titles and bodies, never keys.
+        const named = await getIssues({ ...at, keys: [key] });
+        const byId = new Map(
+          [...issues, ...named.issues.filter((issue) => status.includes(issue.status))].map(
+            (issue) => [issue.id, issue],
+          ),
         );
-        const items = issues
-          .filter(({ state }) => input.state === "all" || state === input.state)
-          .map(toSummary)
-          .filter(labelled);
-        if (items.length > 0) return { items, nextCursor: null };
-      }
-
-      const items: TrackerIssueSummary[] = [];
-      let cursor = input.cursor;
-      // zban cannot filter by label, so a filtered page is filled from as many of its pages as needed.
-      do {
-        const page = yield* read("listIssues", input.scope, (at) =>
-          listIssues({
-            ...at,
-            status: STATUSES[input.state],
-            limit: input.limit,
-            ...(input.query === undefined ? {} : { search: input.query }),
-            ...(cursor === undefined ? {} : { cursor }),
-          }),
-        );
-        items.push(...page.issues.map(toSummary).filter(labelled));
-        cursor = page.nextCursor ?? undefined;
-      } while (cursor !== undefined && items.length < input.limit);
-      return { items, nextCursor: cursor ?? null };
+        return [...byId.values()].map((issue) => toSummary(at.directory, issue));
+      });
+      // Each call reads the whole folder anyway, so pages are cut here, after the label filter.
+      const { cursor } = input;
+      const rest = found
+        .filter((issue) => labelled(issue) && (cursor === undefined || positionOf(issue) < cursor))
+        .sort((a, b) => (positionOf(a) < positionOf(b) ? 1 : -1));
+      const items = rest.slice(0, input.limit);
+      const last = items.at(-1);
+      return {
+        items,
+        nextCursor: rest.length > items.length && last !== undefined ? positionOf(last) : null,
+      };
     }),
 
     getIssueSummaries: Effect.fn("ZbanIssueTracker.getIssueSummaries")(function* (input) {
       const keys = input.keys.map((key) => key.toLowerCase()).filter(isIssueKey);
       if (keys.length === 0) return [];
-      const { issues } = yield* read("getIssueSummaries", input.scope, (at) =>
-        getIssues({ ...at, keys }),
-      );
-      return issues.map(toSummary);
+      return yield* read("getIssueSummaries", input.scope, async (at) => {
+        const { issues } = await getIssues({ ...at, keys });
+        return issues.map((issue) => toSummary(at.directory, issue));
+      });
     }),
 
     getIssue: Effect.fn("ZbanIssueTracker.getIssue")(function* (input) {
       const key = input.key.toLowerCase();
       if (!isIssueKey(key))
         return yield* failure("getIssue", "not-found", `${input.key} is not a zban key.`);
-      const issue = yield* read("getIssue", input.scope, (at) => getIssue({ ...at, key }));
+      const issue = yield* read("getIssue", input.scope, async (at) => {
+        const shown = await getIssue({ ...at, key });
+        return { ...toSummary(at.directory, shown), body: shown.body };
+      });
       return {
-        ...toSummary(issue),
-        body: issue.body,
+        ...issue,
         viewer: null,
         viewerPermissions: READ_ONLY,
         states: [],

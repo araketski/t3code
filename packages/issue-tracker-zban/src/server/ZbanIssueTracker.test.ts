@@ -49,11 +49,19 @@ it.effect("reads the issues of T3 project folders, and of no other folder on the
     const nested = path.join(root, "nested");
     yield* fileSystem.makeDirectory(nested);
 
+    const link = path.join(base, "link");
+    yield* fileSystem.symlink(root, link);
+    yield* project("cases/Case");
+    const upper = path.join(base, "cases");
+
     const tracker = yield* ZbanIssueTracker.make.pipe(
       Effect.provideService(ZbanProjects.ZbanProjects, {
         list: Effect.succeed([
           { title: "App", root },
           { title: "Nested", root: nested },
+          { title: "Link", root: link },
+          { title: "Upper", root: `${upper}/Case` },
+          { title: "Lower", root: `${upper}/case` },
         ]),
       }),
     );
@@ -61,6 +69,7 @@ it.effect("reads the issues of T3 project folders, and of no other folder on the
 
     expect((yield* tracker.probeCredential({ token: "", fields: {} })).scopes).toEqual([
       { key: root, name: "App" },
+      { key: link, name: "Link" },
     ]);
     const list = (
       state: "open" | "all",
@@ -77,11 +86,29 @@ it.effect("reads the issues of T3 project folders, and of no other folder on the
         })
         .pipe(Effect.map(({ items }) => items.map(({ displayKey }) => displayKey)));
     expect(yield* list("open")).toEqual(["app-aaaaaa"]);
-    // The label is on the second page of one.
+    // The newest issue lacks the label.
     expect(yield* list("all", { labels: ["ui"] })).toEqual(["app-aaaaaa"]);
     // No title or body holds the key.
     expect(yield* list("all", { query: "APP-bbbbbb" })).toEqual(["app-bbbbbb"]);
     expect(yield* list("open", { query: "app-bbbbbb" })).toEqual([]);
+    // Both issues share a creation time, and each page holds one.
+    const page = (cursor?: string) =>
+      tracker.listIssues({
+        ...at(root),
+        involvement: "all",
+        state: "all",
+        limit: 1,
+        sort: "updated",
+        labels: ["bug"],
+        cursor,
+      });
+    const first = yield* page();
+    const second = yield* page(first.nextCursor!);
+    expect([...first.items, ...second.items].map(({ displayKey }) => displayKey)).toEqual([
+      "app-bbbbbb",
+      "app-aaaaaa",
+    ]);
+    expect(second.nextCursor).toBeNull();
 
     // Agents' keys arrive in upper case, and a closed issue sits in the archive.
     const closed = yield* tracker.getIssue({ ...at(root), key: "APP-BBBBBB" });
@@ -98,10 +125,14 @@ it.effect("reads the issues of T3 project folders, and of no other folder on the
       reason: "not-found",
     });
 
-    for (const scope of [secret, nested]) {
+    // A project behind a symlink reads the links it hands out.
+    const linked = yield* tracker.getIssue({ ...at(link), key: "APP-AAAAAA" });
+    expect(tracker.parseIssueUrl(new URL(linked.url))).toMatchObject({ scope: link });
+
+    for (const scope of [secret, nested, `${upper}/Case`]) {
       expect(
         yield* Effect.flip(tracker.getIssue({ ...at(scope), key: "APP-AAAAAA" })),
-      ).toMatchObject({ detail: `${scope} is not a T3 project with a .zban/ folder.` });
+      ).toMatchObject({ detail: expect.stringContaining(`${scope} is not a T3 project`) });
     }
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

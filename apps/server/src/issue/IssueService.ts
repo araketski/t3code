@@ -936,6 +936,24 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  /** A local tracker's scopes are folders, which do not name their keys, so each is asked in turn. */
+  const standaloneHolding = Effect.fn("IssueService.standaloneHolding")(function* (
+    key: string,
+    candidates: ReadonlyArray<SupportedProject>,
+  ) {
+    if (candidates.length < 2) return candidates[0];
+    for (const candidate of candidates) {
+      const { api, project, host, scope } = candidate;
+      if (!isStandaloneIssueTracker(api) || api.standalone.local !== true) break;
+      const found = yield* (
+        api.getIssueSummaries?.({ cwd: project.workspaceRoot, host, scope, keys: [key] }) ??
+        Effect.succeed([])
+      ).pipe(Effect.orElseSucceed(() => []));
+      if (found.length > 0) return candidate;
+    }
+    return candidates[0];
+  });
+
   const projectScope: IssueService["Service"]["projectScope"] = Effect.fn(
     "IssueService.projectScope",
   )(function* (projectId, select) {
@@ -951,7 +969,12 @@ const make = Effect.gen(function* () {
       named === undefined
         ? (supported.find((candidate) => prefix?.startsWith(`${candidate.scope.toLowerCase()}-`)) ??
           (prefixed
-            ? supported.find((candidate) => registry.standaloneKinds.includes(candidate.tracker))
+            ? yield* standaloneHolding(
+                key,
+                supported.filter((candidate) =>
+                  registry.standaloneKinds.includes(candidate.tracker),
+                ),
+              )
             : supported[0]))
         : supported.find((candidate) => candidate.scope.toLowerCase() === named);
     if (own === undefined && named === undefined) {

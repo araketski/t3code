@@ -1,10 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { threadIssueKeyOf, type ThreadIssueLink } from "@t3tools/contracts/issue";
+import { isWebUrl } from "@t3tools/shared/url";
 import { formatCount } from "@t3tools/shared/usageFormat";
 import { useGT, useLocale, plural, part } from "gt-react";
 import { MessageSquareIcon } from "lucide-react";
-import { memo, type MouseEvent } from "react";
+import { memo, type MouseEvent, type ReactNode } from "react";
 
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { cn } from "~/lib/utils";
@@ -58,22 +59,27 @@ function LinkedIssueRow({
   const state = detail === null ? null : issueStatePresentation(detail.state);
   const Icon = state?.Icon ?? IssueGlyph.issue;
   const title = detail?.title ?? link.title;
-  const anchorProps = {
-    href: link.url,
-    target: "_blank",
-    rel: "noopener noreferrer",
+  const isWeb = isWebUrl(link.url);
+  const rowProps = {
     "aria-label": gt`Issue ${{ key: link.displayKey }}: ${{ title }}`,
     onPointerEnter: preloadIssueDetailPanel,
     onFocus: preloadIssueDetailPanel,
     onClick: (event: MouseEvent<HTMLElement>) => {
       event.stopPropagation();
-      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      if (isWeb && (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)) return;
       if (!offersIssues) return;
       event.preventDefault();
       useRightPanelStore.getState().openIssue(threadRef, link);
       onOpen?.();
     },
   };
+  /** A tracker without web pages has nothing for a new tab, so its row is a button. */
+  const opener = (props: { className?: string; children?: ReactNode } = {}) =>
+    isWeb ? (
+      <a {...rowProps} {...props} href={link.url} target="_blank" rel="noopener noreferrer" />
+    ) : (
+      <button type="button" {...rowProps} {...props} />
+    );
   const glyph = (
     <Icon
       aria-hidden={state === null ? true : undefined}
@@ -165,7 +171,7 @@ function LinkedIssueRow({
   return compact ? (
     <div className="pb-1.5">
       <SharedTooltipTrigger
-        render={<ThreadDetailsControl part="title" render={<a {...anchorProps} />} />}
+        render={<ThreadDetailsControl part="title" render={opener()} />}
         label={
           <>
             <div className="flex min-w-0 items-center gap-2">{lines}</div>
@@ -192,15 +198,13 @@ function LinkedIssueRow({
       </div>
     </div>
   ) : (
-    <a
-      {...anchorProps}
-      className={cn(
+    opener({
+      className: cn(
         PULL_REQUEST_ROW_CLASS,
         "px-2 hover:bg-accent/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
-      )}
-    >
-      {lines}
-    </a>
+      ),
+      children: lines,
+    })
   );
 }
 

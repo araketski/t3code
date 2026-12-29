@@ -88,6 +88,13 @@ export function IssueTrackerSettings({ environmentId }: { readonly environmentId
   return (
     <SettingsSection id={searchableSetting("issue-trackers").id} title={title}>
       {trackers.flatMap((tracker) => {
+        // A local tracker needs no setup, so without a folder to pick its row has nothing to offer.
+        if (
+          tracker.local === true &&
+          tracker.account !== null &&
+          !hasIssueTrackerTeams(tracker, issueTrackerBindings(query.data))
+        )
+          return [];
         const added = accounts.filter((account) => account.tracker === tracker.tracker);
         // Another account is added from the first one's row, which stays while any is connected.
         const canAddAccount =
@@ -202,7 +209,7 @@ function TrackerRow({
             {tracker.workspace ? (
               <span className="truncate text-xs text-muted-foreground">{tracker.workspace}</span>
             ) : null}
-            {tracker.connected && tracker.account === null ? (
+            {tracker.connected && tracker.account === null && tracker.local !== true ? (
               <Badge variant="destructive" size="sm">
                 <T>Credential rejected</T>
               </Badge>
