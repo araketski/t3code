@@ -69,8 +69,8 @@ version=$version.$build
 echo "version $version (upstream $upstream_tag, commit $main)"
 [[ -z $dry_run ]] || exit 0
 
-run_url=$(gh workflow run fork-release.yml --repo "$repo" --ref main -f "version=$version" -f "ref=$main" \
-  -f "notes=Upstream $upstream_tag plus the fork's changes, built from $main.")
+run_url=$(gh workflow run fork-release.yml --repo "$repo" --ref main -f "version=$version" \
+  -f "notes=Upstream $upstream_tag plus the fork's changes.")
 echo "$run_url"
 run=${run_url##*/}
 [[ $run =~ ^[0-9]+$ ]] || die "gh did not return the URL of the run it started, look for it on https://github.com/$repo/actions"

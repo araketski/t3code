@@ -11,10 +11,6 @@ on:
       version:
         required: true
         type: string
-      ref:
-        description: Full commit SHA to build and tag
-        required: true
-        type: string
       notes:
         required: true
         type: string
@@ -29,7 +25,7 @@ concurrency:
 jobs:
   config:
     name: Read T3 Connect public config
-    if: github.repository == 'araketski/t3code'
+    if: github.repository == 'araketski/t3code' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -40,7 +36,7 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ github.sha }}
           sparse-checkout: /.env.example
           sparse-checkout-cone-mode: false
       # Without these values the app builds, but T3 Connect is missing from it.
@@ -59,7 +55,7 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: ./.github/actions/setup-ci-deps
         with:
@@ -106,7 +102,7 @@ jobs:
       launch_check: true
       bundle_job: Build JS bundle
       version: ${{ inputs.version }}
-      ref: ${{ inputs.ref }}
+      ref: ${{ github.sha }}
       release_channel: nightly
       relay_client_tracing: false
       clerk_publishable_key: ${{ needs.config.outputs.T3CODE_CLERK_PUBLISHABLE_KEY }}
@@ -133,7 +129,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
-          REF: ${{ inputs.ref }}
+          REF: ${{ github.sha }}
           NOTES: ${{ inputs.notes }}
         run: |
           set -euo pipefail
@@ -141,7 +137,9 @@ jobs:
           manifests=(nightly-linux.yml nightly-linux-arm64.yml)
           sha256sum "${archives[@]}" | tee SHA256SUMS
           for manifest in "${manifests[@]}"; do grep -qxF "version: $VERSION" "$manifest"; done
-          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$REF" --prerelease \
+          # A rerun after a failed pointer upload finds the release already public.
+          gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 ||
+            gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$REF" --prerelease \
             --title "T3 Code fork $VERSION" --notes "$NOTES" \
             T3-Code-Nightly-x86_64.AppImage T3-Code-Nightly-arm64.AppImage \
             "${manifests[@]}" "${archives[@]}" SHA256SUMS
