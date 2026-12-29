@@ -57,7 +57,7 @@ Rejected: rebasing the fork stack in a pull request (the rebased commits duplica
 | Status         | Accepted                              |
 | Contributes to | [GOAL-1](#01MB1PGJSR2TDFYMB9ZQZM1D0J) |
 
-The desktop app and the server both update from releases of the public fork. Every release carries the AppImage and the server archive for Linux x64 and arm64, because the owner's three machines need them, and the app's Update button moves the servers too. GitHub Actions builds a release from one pushed commit with upstream's release-desktop.yml. All other inherited workflows stay disabled.
+The desktop app and the server both update from releases of the public fork. Every release carries the AppImage and the server archive for Linux x64 and arm64, because the owner's three machines need them, and the app's Update button moves the servers too. GitHub Actions builds each release from main with upstream's release-desktop.yml. All other inherited workflows stay disabled.
 
 Versions keep upstream's nightly shape, -nightly.YYYYMMDD.N, with a larger N for each rebuild of the same upstream version.
 

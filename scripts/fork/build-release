@@ -7,20 +7,16 @@ upstream=pingdotgg/t3code
 
 usage() {
   cat <<USAGE
-Release HEAD of the fork: start the "Fork release" workflow on $repo and wait for it.
-It builds the desktop app and the server for Linux x64 and arm64 and publishes them as
-a prerelease. The Update button of an installed fork build then offers it.
+Release the main branch of $repo: start its "Fork release" workflow and wait for it.
+The workflow builds the desktop app and the server for Linux x64 and arm64 and publishes
+them as a prerelease. The Update button of an installed fork build then offers it.
 
-The version is the newest upstream nightly contained in HEAD, or the newest
+The version is the newest upstream nightly contained in main, or the newest
 fork release if that is higher, with its last number raised by one.
 
 Usage: scripts/fork/build-release [--dry-run]
   --dry-run  Print the version and stop.
   --help     Print this text.
-
-HEAD must be pushed to $repo and contain its main.
-On a branch, HEAD must also contain the last fork release.
-Uncommitted changes are not released.
 
 Examples:
   dev build-release -- --dry-run
@@ -43,11 +39,9 @@ esac
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 
-head=$(git rev-parse HEAD)
-gh api "repos/$repo/commits/$head" --silent || die "push HEAD ($head) to $repo first"
+# Only main: the workflow's token cannot tag a commit whose workflow files differ from main's.
 git fetch --quiet --no-tags "https://github.com/$repo" main
 main=$(git rev-parse FETCH_HEAD)
-git merge-base --is-ancestor "$main" HEAD || die "HEAD lacks commits of $repo main, merge main first"
 
 nightly='^v[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{8}\.[0-9]+$'
 
@@ -55,36 +49,28 @@ upstream_tag=
 releases=$(gh api "repos/$upstream/releases?per_page=100" --jq '.[] | "\(.tag_name) \(.target_commitish)"')
 while read -r tag commit; do
   [[ $tag =~ $nightly ]] || continue
-  # An unknown commit fails too: this clone has every commit HEAD contains.
-  if git merge-base --is-ancestor "$commit" HEAD 2>/dev/null; then
+  # An unknown commit fails too: this clone now has every commit main contains.
+  if git merge-base --is-ancestor "$commit" "$main" 2>/dev/null; then
     upstream_tag=$tag
     break
   fi
 done < <(sort -rV <<<"$releases")
-[[ -n $upstream_tag ]] || die "HEAD contains none of the last 100 upstream releases, merge upstream/main first"
+[[ -n $upstream_tag ]] || die "main contains none of the last 100 upstream releases, sync upstream first"
 
 # Tags, not releases: a deleted release can leave its tag, and gh would publish on that old commit.
-fork_tags=$(git ls-remote --tags --refs "https://github.com/$repo" | sed -E 's|^([0-9a-f]+)\trefs/tags/(.*)|\2 \1|')
-read -r fork_tag fork_commit < <(grep -E "${nightly%$} " <<<"$fork_tags" | sort -V | tail -1) || true
-# An older build can lack migrations that the last release already ran on the user's database.
-# main is exempt, because a squash merge drops the released commit from its history.
-if [[ -n $fork_tag && $head != "$main" ]]; then
-  git merge-base --is-ancestor "$fork_commit" HEAD 2>/dev/null ||
-    die "HEAD lacks the last release $fork_tag ($fork_commit), merge that commit or release from main"
-fi
-newest=$(printf '%s\n' "$upstream_tag" $fork_tag | sort -V | tail -1)
+fork_tags=$(git ls-remote --tags --refs "https://github.com/$repo" | sed 's|.*refs/tags/||')
+newest=$(printf '%s\n' "$upstream_tag" "$fork_tags" | grep -E "$nightly" | sort -V | tail -1)
+build=$((${newest##*.} + 1))
 version=${newest#v}
-build=$((${version##*.} + 1))
 version=${version%.*}
 # A server that already holds upstream's build of a version would keep it instead of the fork's.
 while grep -q "^v$version\.$build " <<<"$releases"; do build=$((build + 1)); done
 version=$version.$build
-echo "version $version (upstream $upstream_tag, commit $head)"
+echo "version $version (upstream $upstream_tag, commit $main)"
 [[ -z $dry_run ]] || exit 0
 
-run_url=$(gh workflow run fork-release.yml --repo "$repo" --ref main -f "version=$version" -f "ref=$head" \
-  -f "notes=Upstream $upstream_tag plus the fork's changes, built from $head.")
-
+run_url=$(gh workflow run fork-release.yml --repo "$repo" --ref main -f "version=$version" -f "ref=$main" \
+  -f "notes=Upstream $upstream_tag plus the fork's changes, built from $main.")
 echo "$run_url"
 run=${run_url##*/}
 [[ $run =~ ^[0-9]+$ ]] || die "gh did not return the URL of the run it started, look for it on https://github.com/$repo/actions"
