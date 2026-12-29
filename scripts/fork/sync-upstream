@@ -35,15 +35,22 @@ esac
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 
-git fetch --quiet --no-tags "https://github.com/$upstream" main
+common=$(git rev-parse --path-format=absolute --git-common-dir)
+if [[ -z $dry_run ]]; then
+  # A sync can outlive the workflow step that started it. A rerun waits here for its result.
+  exec 9>"$common/sync-upstream.lock"
+  flock 9
+fi
+
 git fetch --quiet --no-tags "https://github.com/$repo" main
 main=$(git rev-parse FETCH_HEAD)
 
-releases=$(gh api "repos/$upstream/releases?per_page=100" --jq '.[] | select(.draft | not) | "\(.tag_name) \(.target_commitish)"')
-newest=$(grep -E '^v[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{8}\.[0-9]+ [0-9a-f]{40}$' <<<"$releases" | sort -rV | sed -n 1p) ||
+releases=$(gh api "repos/$upstream/releases?per_page=100" --jq '.[] | select(.draft | not) | .tag_name')
+tag=$(grep -E '^v[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{8}\.[0-9]+$' <<<"$releases" | sort -rV | sed -n 1p) ||
   die "found no nightly in the last 100 upstream releases"
-read -r tag commit <<<"$newest"
-git cat-file -e "$commit^{commit}" || die "$tag is at $commit, which is not on upstream's main"
+# The tag, not the release's target_commitish, which GitHub ignores when the tag already exists.
+git fetch --quiet --no-tags "https://github.com/$upstream" "refs/tags/$tag"
+commit=$(git rev-parse 'FETCH_HEAD^{commit}')
 
 if git merge-base --is-ancestor "$commit" "$main"; then
   echo "up to date: main contains $tag"
@@ -57,7 +64,7 @@ if [[ -n $open ]]; then
   exit 0
 fi
 
-checkout=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
+checkout=$(dirname "$common")
 worktree=$checkout.sync-upstream
 if [[ -e $worktree ]]; then
   echo "waiting: $tag is new, but an earlier sync is unfinished in $worktree: finish it, or remove it and its branch"
@@ -77,11 +84,16 @@ if ! git merge --quiet --no-ff -m "chore(sync): merge upstream $tag" "$commit"; 
   die "merging $tag stopped in $worktree. Conflicts:"$'\n'"${conflicts:-none, see the message above}"
 fi
 
-{ dev setup && dev checks; } </dev/null ||
-  die "$tag merged without conflicts, but the checks failed in $worktree on branch $branch"
+dev setup </dev/null || die "$tag merged without conflicts, but the install failed in $worktree on branch $branch"
+# Both sides change the lockfile, and the install repairs what the text merge left out of step.
+if ! git diff --quiet -- pnpm-lock.yaml; then
+  git commit --quiet --amend --no-edit -- pnpm-lock.yaml
+fi
+dev checks </dev/null || die "$tag merged without conflicts, but the checks failed in $worktree on branch $branch"
+[[ -z $(git status --porcelain) ]] || die "the install or the checks changed files in $worktree, so the merge was not checked as it is:"$'\n'"$(git status --porcelain)"
 
 workflows=$(git diff --name-only --diff-filter=A "$main" HEAD -- .github/workflows)
-git push --quiet origin "$branch"
+git push --quiet "git@github.com:$repo.git" "$branch"
 url=$(gh pr create --repo "$repo" --base main --head "$branch" --title "chore(sync): merge upstream $tag" --body "## Why
 
 Upstream published $tag. This brings its $count new commits into the fork (ADR-2).
