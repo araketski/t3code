@@ -8,6 +8,7 @@
     "./server/driver": "./src/server/driver.ts"
   },
   "dependencies": {
+    "@convesoft/zban": "2.0.0-rc.7",
     "@t3tools/contracts": "workspace:*",
     "@t3tools/shared": "workspace:*",
     "@t3tools/source-control-core": "workspace:*",
