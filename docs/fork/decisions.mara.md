@@ -59,9 +59,11 @@ Rejected: rebasing the fork stack in a pull request (the rebased commits duplica
 
 dev build sets T3CODE_DESKTOP_UPDATE_REPOSITORY=araketski/t3code, so the AppImage's updater reads releases of the public fork. Nightly builds keep upstream's version shape, -nightly.YYYYMMDD.N, with a larger N for each rebuild of the same upstream version.
 
-Non-goals: a private fork; signing.
+Fork AppImages are built on the owner's Arch machine and may need its glibc, so dev build raises upstream's glibc 2.39 ceiling through T3CODE_LINUX_GLIBC_CEILING.
 
-Rejected: a local update server (needs a running service); the managed-policy feed URL (shows a managed-by-organization notice); a version suffix such as .zban.1 (moves the build off the nightly channel).
+Non-goals: a private fork; signing; running on distributions with an older glibc, such as Ubuntu 24.04.
+
+Rejected: building in an Ubuntu 24.04 container (an image to maintain for machines nobody uses); a local update server (needs a running service); the managed-policy feed URL (shows a managed-by-organization notice); a version suffix such as .zban.1 (moves the build off the nightly channel).
 
 ---
 

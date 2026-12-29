@@ -8,7 +8,7 @@ programs = ["vp", "git", "gh", "zban", "mara"]
 
 [task.build]
 run = "vp run dist:desktop:linux"
-env = { T3CODE_DESKTOP_UPDATE_REPOSITORY = "araketski/t3code" }
+env = { T3CODE_DESKTOP_UPDATE_REPOSITORY = "araketski/t3code", T3CODE_LINUX_GLIBC_CEILING = "2.44" }
 
 [task.test]
 run = "vp test run"
