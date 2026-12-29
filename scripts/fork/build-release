@@ -41,8 +41,14 @@ esac
 
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 
-[[ -z "$(git status --porcelain)" ]] || die "commit your changes first, the release is tagged on HEAD"
 head=$(git rev-parse HEAD)
+require_unchanged() {
+  local now changes
+  now=$(git rev-parse HEAD)
+  changes=$(git status --porcelain)
+  [[ $now == "$head" && -z $changes ]] || die "the release is tagged on $head, but the checkout $1"
+}
+require_unchanged "has uncommitted changes"
 gh api "repos/$repo/commits/$head" --silent || die "push HEAD ($head) to $repo first"
 git fetch --quiet --no-tags "https://github.com/$repo" main
 main=$(git rev-parse FETCH_HEAD)
@@ -87,6 +93,7 @@ grep -qxF "version: $version" "$manifest" || die "$manifest is not for $version"
 appimage=release/$(sed -n 's/^path: //p' "$manifest")
 [[ -f $appimage ]] || die "$appimage, named by $manifest, does not exist"
 
+require_unchanged "changed during the build"
 gh release create "v$version" "$appimage" "$manifest" \
   --repo "$repo" \
   --target "$head" \
