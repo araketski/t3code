@@ -17,7 +17,7 @@ Usage: scripts/fork/build-release [--dry-run]
   --dry-run  Print the version and stop before the build.
   --help     Print this text.
 
-Needs a clean checkout whose HEAD is pushed to $repo.
+Needs a clean checkout whose HEAD is pushed to $repo and contains its main.
 
 Examples:
   dev build-release -- --dry-run
@@ -43,6 +43,9 @@ cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 [[ -z "$(git status --porcelain)" ]] || die "commit your changes first, the release is tagged on HEAD"
 head=$(git rev-parse HEAD)
 gh api "repos/$repo/commits/$head" --silent || die "push HEAD ($head) to $repo first"
+# An older build can lack migrations that a newer release already ran on the user's database.
+git fetch --quiet --no-tags "https://github.com/$repo" main
+git merge-base --is-ancestor FETCH_HEAD HEAD || die "HEAD lacks commits of $repo main, merge main first"
 
 nightly='^v[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{8}\.[0-9]+$'
 
@@ -66,7 +69,7 @@ version=${version%.*}.$((${version##*.} + 1))
 echo "version $version (upstream $upstream_tag, commit $head)"
 [[ -z $dry_run ]] || exit 0
 
-T3CODE_DESKTOP_VERSION=$version dev build
+T3CODE_DESKTOP_VERSION=$version T3CODE_DESKTOP_SKIP_BUILD=false dev build
 
 # The updater reads this manifest from the release, then downloads the AppImage it names.
 manifest=release/nightly-linux.yml
