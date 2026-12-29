@@ -10,7 +10,7 @@ const ZBAN_KIND = IssueTrackerKind.make("zban");
 const ZBAN_HOST = "zban";
 const ZBAN_PROTOCOL = "zban:";
 
-/** The form of a key only: words such as `cross-origin` have it too, so the server decides. */
+/** The form of a key only: words such as `dev-server` have it too, so the server decides. */
 const KEY_FORM = "[a-z][a-z0-9]{0,7}-[0-9a-hjkmnp-tv-z]{6}";
 const KEY = new RegExp(`^${KEY_FORM}$`);
 
@@ -37,9 +37,9 @@ export function zbanIssueLinks(
 }
 
 /**
- * The issue a zban link names, read through a project bound to its folder, else through any project
- * bound to zban. Only a folder that the server offers resolves, so a link reaches no other place on
- * its disk.
+ * The issue a zban link names, read through a project bound to its folder, else through any project,
+ * as zban needs no credential. Only a folder that the server offers resolves, so a link reaches no
+ * other place on its disk.
  */
 export function resolveZbanIssueLink<Project extends { readonly id: ProjectId }>(
   url: string,
@@ -49,15 +49,16 @@ export function resolveZbanIssueLink<Project extends { readonly id: ProjectId }>
 ): { readonly project: Project; readonly ref: IssueRef } | null {
   const folder = trackers.trackers
     .find(({ tracker }) => tracker === ZBAN_KIND)
-    ?.scopes.find(
-      ({ key }) => url.startsWith(folderLink(key)) && KEY.test(url.slice(folderLink(key).length)),
-    )?.key;
+    ?.scopes.find(({ key }) => {
+      const prefix = folderLink(key);
+      return url.startsWith(prefix) && KEY.test(url.slice(prefix.length));
+    })?.key;
   if (folder === undefined) return null;
-  const onZban = projects.filter(({ id }) => trackers.bindings[id]?.tracker === ZBAN_KIND);
-  const own = onZban.filter(({ id }) =>
-    issueTrackerBindingScopes(trackers.bindings[id]!).includes(folder),
-  );
-  const candidates = own.length > 0 ? own : onZban;
+  const own = projects.filter(({ id }) => {
+    const binding = trackers.bindings[id];
+    return binding?.tracker === ZBAN_KIND && issueTrackerBindingScopes(binding).includes(folder);
+  });
+  const candidates = own.length > 0 ? own : projects;
   const project = candidates.find(({ id }) => id === preferredProjectId) ?? candidates[0];
   if (project === undefined) return null;
   return {

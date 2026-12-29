@@ -2,18 +2,21 @@ import { resolveIssueLinkTarget } from "@t3tools/client-runtime/issue-links";
 import { zbanIssueLinks } from "@t3tools/client-runtime/zban-issue-links";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { IssueTrackerConnectionList } from "@t3tools/contracts/issue";
-import type { ReactNode } from "react";
+import { use, type ReactNode } from "react";
 
 import type { useOpenIssueLink } from "~/lib/openIssueLink";
-import { useProjects } from "~/state/entities";
-import { issueEnvironment } from "~/state/issues";
+import type { useProjects } from "~/state/entities";
+import { useLinkedIssueDetail } from "~/state/issues";
 import { issueTrackerEnvironment } from "~/state/issueTrackers";
 import { useEnvironmentQuery } from "~/state/query";
 
+import { MarkdownLinkContext } from "../chat/ChatMarkdownMedia";
 import { IssueLinkPreview } from "./IssueLinkPreview";
 
 interface ZbanIssueLinkProps {
   readonly environmentId: EnvironmentId;
+  /** The environment's projects. */
+  readonly projects: ReturnType<typeof useProjects>;
   /** The project whose issues a key names. */
   readonly projectId: ProjectId | undefined;
   /** What the message says: a `zban://` link, or a key alone. */
@@ -26,48 +29,53 @@ interface ZbanIssueLinkProps {
 /**
  * A zban issue in a message. It opens the issue panel once the server has found the issue, and is
  * the message's own text until then or without one. The page never holds the address as an `href`,
- * so no click can hand it to a browser.
+ * so no click can hand it to a browser. Inside another link, a key is that link's label.
  */
 export function ZbanIssueLink(props: ZbanIssueLinkProps) {
-  const { environmentId, projectId, source, children } = props;
+  const { environmentId, projectId, source } = props;
+  const children = <MarkdownLinkContext value>{props.children}</MarkdownLinkContext>;
+  const reads = !use(MarkdownLinkContext) && ("url" in source || projectId !== undefined);
   const trackers = useEnvironmentQuery(
-    issueTrackerEnvironment.connections({ environmentId, input: {} }),
+    reads ? issueTrackerEnvironment.connections({ environmentId, input: {} }) : null,
   ).data;
-  if (trackers === null) return children;
+  if (!reads || trackers === null) return children;
   const urls =
     "url" in source
       ? [source.url]
       : projectId === undefined
         ? []
         : zbanIssueLinks(source.key, projectId, trackers);
-  return <FirstFound {...props} trackers={trackers} urls={urls} />;
+  return (
+    <FirstFound {...props} trackers={trackers} urls={urls}>
+      {children}
+    </FirstFound>
+  );
 }
 
 function FirstFound({
-  urls,
-  trackers,
+  urls: [url, ...others],
   ...props
 }: ZbanIssueLinkProps & {
   readonly urls: ReadonlyArray<string>;
   readonly trackers: IssueTrackerConnectionList;
 }) {
-  const { environmentId, projectId, copyMarkdown, openIssueLink, children } = props;
-  const projects = useProjects().filter((project) => project.environmentId === environmentId);
-  const [url, ...others] = urls;
-  const target =
-    url === undefined
-      ? null
-      : resolveIssueLinkTarget({ url, projects, trackers, preferredProjectId: projectId });
-  const preview = target && { environmentId, input: target.ref };
-  const issue = useEnvironmentQuery(preview && issueEnvironment.detail(preview));
-  if (url === undefined) return children;
-  if (preview === null || (issue.data === null && issue.error !== null))
-    return others.length === 0 ? (
-      children
-    ) : (
-      <FirstFound {...props} trackers={trackers} urls={others} />
-    );
-  if (issue.data === null) return children;
+  return url === undefined ? props.children : <FoundOrNext {...props} url={url} others={others} />;
+}
+
+function FoundOrNext({
+  url,
+  others,
+  ...props
+}: ZbanIssueLinkProps & {
+  readonly url: string;
+  readonly others: ReadonlyArray<string>;
+  readonly trackers: IssueTrackerConnectionList;
+}) {
+  const { environmentId, projects, projectId, trackers, copyMarkdown, openIssueLink } = props;
+  const target = resolveIssueLinkTarget({ url, projects, trackers, preferredProjectId: projectId });
+  // A summary, not the detail: a long message's keys are read together, and the panel reads its own.
+  const issue = useLinkedIssueDetail(environmentId, target?.ref);
+  if (target === null || issue === null) return <FirstFound {...props} urls={others} />;
   const open = (event: { preventDefault: () => void; stopPropagation: () => void }) =>
     openIssueLink(
       {
@@ -79,11 +87,12 @@ function FirstFound({
       url,
       environmentId,
       trackers,
+      projectId,
     );
   return (
     <IssueLinkPreview
       originalUrl={url}
-      target={preview}
+      target={{ environmentId, input: target.ref }}
       link={
         <a
           role="link"
@@ -95,7 +104,7 @@ function FirstFound({
             if (event.key === "Enter") open(event);
           }}
         >
-          {children}
+          {props.children}
         </a>
       }
     />

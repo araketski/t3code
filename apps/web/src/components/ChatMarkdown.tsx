@@ -1489,6 +1489,7 @@ function MarkdownCode({
     environmentId,
     issuesEnabled,
     openIssueLink,
+    issueProjects,
     projectId,
     threadRef,
   } = use(ChatMarkdownRendererContext);
@@ -1517,6 +1518,7 @@ function MarkdownCode({
       return (
         <ZbanIssueLink
           environmentId={environmentId}
+          projects={issueProjects}
           projectId={projectId ?? (threadRef ? readThreadShell(threadRef)?.projectId : undefined)}
           source={{ key: codeText }}
           copyMarkdown={`\`${codeText}\``}
@@ -1716,12 +1718,14 @@ const CHAT_MARKDOWN_COMPONENTS = {
       );
     }
     if (href && isZbanIssueLink(href)) {
+      use(ChatMarkdownLinkRevisionContext);
       return issuesEnabled && environmentId !== null ? (
         <ZbanIssueLink
           environmentId={environmentId}
+          projects={issueProjects}
           projectId={projectId ?? (threadRef ? readThreadShell(threadRef)?.projectId : undefined)}
           source={{ url: href }}
-          copyMarkdown={`[${hastPlainTextDeep(node)}](${href})`}
+          copyMarkdown={authoredMarkdownLinkSource(node) || href}
           openIssueLink={openIssueLink}
         >
           {children}

@@ -10,7 +10,7 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import { useMessages } from "gt-react";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { IssueState, ThreadIssueLink } from "@t3tools/contracts/issue";
+import type { IssueRef, IssueState, ThreadIssueLink } from "@t3tools/contracts/issue";
 import * as Atom from "effect/reactivity/Atom";
 
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -31,7 +31,7 @@ function useLinkedIssueSummaryTrackers(environmentId: EnvironmentId, enabled: bo
 
 export function useLinkedIssueDetail(
   environmentId: EnvironmentId,
-  link: ThreadIssueLink | undefined,
+  link: IssueRef | undefined,
   mountScope?: "sidebar" | "thread-details" | "linked-items" | "sidebar-tooltip",
 ) {
   const trackers = useLinkedIssueSummaryTrackers(environmentId, link !== undefined);

@@ -241,6 +241,7 @@ export const make = Effect.gen(function* () {
       gitHubIssueSummaries: true,
       guestShareList: true,
       gitLabIssueSummaries: true,
+      zbanIssueSummaries: true,
       reviewFileGroups: true,
       issueTrackerAccounts: true,
       sideChats: true,

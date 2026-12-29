@@ -22,4 +22,6 @@ Today a Markdown link to `zban:///<folder>/<key>` loses its address:
 
 ## Live test
 
-On a dev build with the replay provider, a key in backticks and a written `zban://` link both opened the issue panel, by mouse and by keyboard. This held with the project's own folder found automatically and with a second folder saved in Settings. An unknown key, the word `cross-origin`, a link to `/etc` and a link to a missing issue stayed plain text. The page held no `zban:` `href`.
+On a dev build with the replay provider, a key in backticks and a written `zban://` link both opened the issue panel, by mouse and by keyboard. This held with the project's own folder found automatically and with a second folder saved in Settings. An unknown key, the word `dev-server` (it has the form of a key), a link to `/etc` and a link to a missing issue stayed plain text. The page held no `zban:` `href`.
+
+A key inside a web link stayed that link's label. The server trace shows two `issues.summaries` calls for a message with nine keys and links, one per folder.

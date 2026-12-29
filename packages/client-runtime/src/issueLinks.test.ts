@@ -146,11 +146,19 @@ describe("resolveIssueLinkTarget", () => {
       key: "APP-K3X9MQ",
     });
     expect(resolve("zban:///work/web/app-k3x9mq")).toMatchObject({ projectId: "p2" });
-    // No project is bound to this folder, so another zban project reads it.
+    // No project is bound to this folder, so any project reads it.
     expect(resolve("zban:///work/other/app-k3x9mq")).toMatchObject({
       projectId: "p1",
       scope: "/work/other",
     });
+    expect(
+      resolveIssueLinkTarget({
+        url: "zban:///work/web/app-k3x9mq",
+        projects,
+        trackers: { ...trackers, bindings: {} },
+        preferredProjectId: p2,
+      })?.ref,
+    ).toMatchObject({ projectId: "p2", scope: "/work/web" });
     for (const url of [
       "zban:///etc/app-k3x9mq",
       "zban:///work/web/../../etc/app-k3x9mq",
