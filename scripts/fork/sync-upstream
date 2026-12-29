@@ -42,15 +42,16 @@ if [[ -z $dry_run ]]; then
   flock 9
 fi
 
-git fetch --quiet --no-tags "https://github.com/$repo" main
-main=$(git rev-parse FETCH_HEAD)
+# Named refs, not FETCH_HEAD: a --dry-run may fetch at the same time.
+git fetch --quiet --no-tags "https://github.com/$repo" +refs/heads/main:refs/sync-upstream/main
+main=$(git rev-parse refs/sync-upstream/main)
 
 releases=$(gh api "repos/$upstream/releases?per_page=100" --jq '.[] | select(.draft | not) | .tag_name')
 tag=$(grep -E '^v[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{8}\.[0-9]+$' <<<"$releases" | sort -rV | sed -n 1p) ||
   die "found no nightly in the last 100 upstream releases"
 # The tag, not the release's target_commitish, which GitHub ignores when the tag already exists.
-git fetch --quiet --no-tags "https://github.com/$upstream" "refs/tags/$tag"
-commit=$(git rev-parse 'FETCH_HEAD^{commit}')
+git fetch --quiet --no-tags "https://github.com/$upstream" "refs/tags/$tag:refs/tags/$tag"
+commit=$(git rev-parse "refs/tags/$tag^{commit}")
 
 if git merge-base --is-ancestor "$commit" "$main"; then
   echo "up to date: main contains $tag"
@@ -93,7 +94,14 @@ dev checks </dev/null || die "$tag merged without conflicts, but the checks fail
 [[ -z $(git status --porcelain) ]] || die "the install or the checks changed files in $worktree, so the merge was not checked as it is:"$'\n'"$(git status --porcelain)"
 
 workflows=$(git diff --name-only --diff-filter=A "$main" HEAD -- .github/workflows)
-git push --quiet "git@github.com:$repo.git" "$branch"
+merged=$(git rev-parse HEAD)
+# Force: a run that was cut off after its push left this branch without a pull request.
+git push --quiet --force "git@github.com:$repo.git" "$branch"
+# Clean up first, so that a run cut off from here on cannot leave a worktree that blocks later syncs.
+cd "$checkout"
+git worktree remove --force "$worktree"
+git branch --quiet -D "$branch"
+
 url=$(gh pr create --repo "$repo" --base main --head "$branch" --title "chore(sync): merge upstream $tag" --body "## Why
 
 Upstream published $tag. This brings its $count new commits into the fork (ADR-2).
@@ -101,7 +109,7 @@ Upstream published $tag. This brings its $count new commits into the fork (ADR-2
 ## Verification
 
 - Merged without conflicts, so FORK.md exempts it from review.
-- \`dev checks\` passed on $(git rev-parse HEAD).
+- \`dev checks\` passed on $merged.
 
 ## Merging
 
@@ -110,7 +118,3 @@ Upstream published $tag. This brings its $count new commits into the fork (ADR-2
 
 Opened by \`scripts/fork/sync-upstream\`.")
 echo "opened: $url"
-
-cd "$checkout"
-git worktree remove --force "$worktree"
-git branch --quiet -D "$branch"
