@@ -94,7 +94,8 @@ export function useUpdateEverything(
   const registry = useAtomValue(
     lookUpNewest &&
       localUpdateVersion !== null &&
-      cliReleaseChannelOf(appVersion) !== "preview" &&
+      // npm has only upstream's nightlies, which the fork's releases do not contain.
+      cliReleaseChannelOf(appVersion) === "stable" &&
       machines.every((machine) => machine.serverConfig?.managedPolicy === undefined)
       ? npmReleaseAtom(desktopUpdateChannelOf(appVersion))
       : noRegistryLookupAtom,

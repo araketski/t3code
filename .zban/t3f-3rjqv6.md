@@ -1,6 +1,6 @@
 ---
 title: "Fork release flow: build, version and publish to GitHub Releases"
-status: todo
+status: in-progress
 type: feature
 created_at: 2026-12-29T20:06:03Z
 ---
