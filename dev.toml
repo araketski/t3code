@@ -1,0 +1,24 @@
+format = 1
+
+[setup]
+run = "vp i"
+
+[doctor]
+programs = ["vp", "git", "gh", "zban", "mara"]
+
+[task.build]
+run = "vp run dist:desktop:linux"
+env = { T3CODE_DESKTOP_UPDATE_REPOSITORY = "araketski/t3code" }
+
+[task.test]
+run = "vp test run"
+
+[task.check]
+run = "vp run check:changed origin/main"
+
+[task.check.variant.assumptions]
+run = ["zban check", "mara project validate"]
+weight = "light"
+
+[task.checks]
+needs = ["check", { task = "check", variant = "assumptions" }]

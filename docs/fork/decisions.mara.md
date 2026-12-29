@@ -1,0 +1,82 @@
+<a id="01MB1PGJSR2TDFYMB9ZQZM1D0J"></a>
+
+## Run a daily T3 Code fork that tracks upstream cheaply
+
+| Type   | Goal     |
+| ------ | -------- |
+| ID     | GOAL-1   |
+| Status | Accepted |
+
+This fork adds features we need, such as a zban issue tracker, and otherwise stays upstream T3 Code. Every fork change should keep the next upstream merge easy: the fork delta stays small and lives in fork-owned paths.
+
+---
+
+<a id="01MB1PGK0BXQF383KMATHCF4T8"></a>
+
+## Fork rules live in fork-owned files
+
+| Type           | Decision                              |
+| -------------- | ------------------------------------- |
+| ID             | ADR-1                                 |
+| Status         | Accepted                              |
+| Contributes to | [GOAL-1](#01MB1PGJSR2TDFYMB9ZQZM1D0J) |
+
+Fork guidance lives in FORK.md, dev.toml, .zban/, .mara/ and docs/fork/. Upstream files get at most one appended line, such as the FORK.md pointer at the end of AGENTS.md. t3.json and upstream's repo skills stay unchanged.
+
+Non-goals: restructuring AGENTS.md to the Increment template; reducing t3.json to the dev setup hook.
+
+Rejected: editing AGENTS.md in place (conflicts on most upstream merges); a CLAUDE.md-only import (Codex and other agents would miss it).
+
+---
+
+<a id="01MB1PGK1QGK7ME5QE8PXDZTQS"></a>
+
+## Upstream syncs land as merge pull requests
+
+| Type           | Decision                              |
+| -------------- | ------------------------------------- |
+| ID             | ADR-2                                 |
+| Status         | Accepted                              |
+| Contributes to | [GOAL-1](#01MB1PGJSR2TDFYMB9ZQZM1D0J) |
+
+A sync branch merges upstream/main into the fork's main and lands through a pull request on araketski/t3code. main is never force-pushed. git diff upstream/main...main shows the fork delta.
+
+Non-goals: a linear fork history.
+
+Rejected: rebasing the fork stack in a pull request (the rebased commits duplicate the ones already on main, so landing it needs a force-push of main).
+
+---
+
+<a id="01MB1PGK34777S1VYT3789091H"></a>
+
+## Desktop updates come from the fork's GitHub Releases
+
+| Type           | Decision                              |
+| -------------- | ------------------------------------- |
+| ID             | ADR-3                                 |
+| Status         | Accepted                              |
+| Contributes to | [GOAL-1](#01MB1PGJSR2TDFYMB9ZQZM1D0J) |
+
+dev build sets T3CODE_DESKTOP_UPDATE_REPOSITORY=araketski/t3code, so the AppImage's updater reads releases of the public fork. Nightly builds keep upstream's version shape, -nightly.YYYYMMDD.N, with a larger N for each rebuild of the same upstream version.
+
+Non-goals: a private fork; signing.
+
+Rejected: a local update server (needs a running service); the managed-policy feed URL (shows a managed-by-organization notice); a version suffix such as .zban.1 (moves the build off the nightly channel).
+
+---
+
+<a id="01MB1PGK9CP1B7PPSJGAR7E4FB"></a>
+
+## Fork features ship on desktop and web only
+
+| Type           | Decision                              |
+| -------------- | ------------------------------------- |
+| ID             | ADR-4                                 |
+| Status         | Accepted                              |
+| Contributes to | [GOAL-1](#01MB1PGJSR2TDFYMB9ZQZM1D0J) |
+
+Fork changes cover the desktop app and the web UI it bundles. The mobile apps come from the stores and talk to the fork's server unchanged, so fork features need no mobile client work. Upstream's client parity rule still applies to changes meant for upstream.
+
+Non-goals: building apps/mobile or apps/mobile-nitro.
+
+Rejected: full upstream client parity for fork-only features (no one ships the fork's mobile builds).
