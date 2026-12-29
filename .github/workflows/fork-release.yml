@@ -137,20 +137,32 @@ jobs:
           manifests=(nightly-linux.yml nightly-linux-arm64.yml)
           sha256sum "${archives[@]}" | tee SHA256SUMS
           for manifest in "${manifests[@]}"; do grep -qxF "version: $VERSION" "$manifest"; done
-          # A rerun after a failed pointer upload finds the release already public.
-          gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 ||
+          # A rerun can find this release already public, or a draft that a cancelled upload left.
+          existing=$(gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" --json isDraft,targetCommitish \
+            --jq 'if .isDraft then "draft" else .targetCommitish end' || true)
+          if [[ $existing == draft ]]; then
+            gh release delete "v$VERSION" --repo "$GITHUB_REPOSITORY" --yes
+          elif [[ -n $existing && $existing != "$REF" ]]; then
+            echo "::error::v$VERSION is already published from $existing. Run dev build-release again for a new version."
+            exit 1
+          fi
+          [[ $existing == "$REF" ]] ||
             gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$REF" --prerelease \
             --title "T3 Code fork $VERSION" --notes "$NOTES" \
             T3-Code-Nightly-x86_64.AppImage T3-Code-Nightly-arm64.AppImage \
             "${manifests[@]}" "${archives[@]}" SHA256SUMS
       # releases.atom does not always list the newest release first, so the updater also reads
-      # this pointer. release.yml keeps the same one upstream.
+      # this pointer. release.yml keeps the same one upstream. Rerunning an old release must not
+      # move it back, so it names the highest published version.
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: v${{ inputs.version }}
         run: |
-          gh api "repos/$GH_REPO/releases/tags/$TAG" --jq '{tag_name, name, body}' > nightly.json
+          set -euo pipefail
+          published=$(gh release list --exclude-drafts --limit 100 --json tagName --jq '.[].tagName')
+          newest=$(printf '%s\n' "$TAG" "$published" | grep -E -- '-nightly\.[0-9]{8}\.[0-9]+$' | sort -V | tail -1)
+          gh api "repos/$GH_REPO/releases/tags/$newest" --jq '{tag_name, name, body}' > nightly.json
           gh release view update-feed > /dev/null 2>&1 ||
             gh release create update-feed --prerelease --latest=false --title "Update feed" \
               --notes "The desktop updater reads this release to find the newest nightly. Do not delete it."
