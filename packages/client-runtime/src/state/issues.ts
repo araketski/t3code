@@ -283,6 +283,7 @@ const SIDEBAR_PENDING_DETAILS = 4;
 const summaryCapabilities = {
   github: "gitHubIssueSummaries",
   gitlab: "gitLabIssueSummaries",
+  zban: "zbanIssueSummaries",
 } as const;
 
 export function linkedIssueSummaryTrackers(capabilities: ExecutionEnvironmentCapabilities) {
@@ -546,7 +547,7 @@ export function createIssueEnvironmentAtoms<R, E>(
     detail,
     linked: (
       environmentId: EnvironmentId,
-      link: ThreadIssueLink,
+      link: IssueRef,
       trackers: SummaryTrackers,
       mountScope?: string,
     ) => queryForLink(link, trackers)({ environmentId, input: detailRef(link) }, mountScope),

@@ -200,6 +200,7 @@ import {
   mayContainStandaloneIssueLink,
   resolveIssueLinkTarget,
 } from "@t3tools/client-runtime/issue-links";
+import { isZbanIssueKeyForm, isZbanIssueLink } from "@t3tools/client-runtime/zban-issue-links";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
   pullRequestLinkPanelTarget,
@@ -222,6 +223,7 @@ import {
 import { resolveLinkTarget } from "../browser/browserLinkTarget";
 import { PullRequestLinkPreview } from "./pullRequest/PullRequestLinkPreview";
 import { IssueLinkPreview, IssueLinkPreviewFallback } from "./issue/IssueLinkPreview";
+import { ZbanIssueLink } from "./issue/ZbanIssueLink";
 import { MarkdownCodeBlock, SuspenseShikiCodeBlock } from "./chat/MarkdownCodeBlock";
 import { MarkdownFindContext } from "./chat/markdownFindContext";
 import {
@@ -1484,6 +1486,12 @@ function MarkdownCode({
     fileLinkChip,
     sourceControlContent,
     windowsDrivePaths,
+    environmentId,
+    issuesEnabled,
+    openIssueLink,
+    issueProjects,
+    projectId,
+    threadRef,
   } = use(ChatMarkdownRendererContext);
   if (!sourceControlContent && node?.properties?.dataInlineCode != null) {
     const codeText = nodeToPlainText(children);
@@ -1504,6 +1512,22 @@ function MarkdownCode({
         `\`${codeText}\``,
         true,
         inlineCodeFilePathCandidate(codeText) ?? codeText.trim(),
+      );
+    }
+    if (issuesEnabled && environmentId !== null && isZbanIssueKeyForm(codeText)) {
+      return (
+        <ZbanIssueLink
+          environmentId={environmentId}
+          projects={issueProjects}
+          projectId={projectId ?? (threadRef ? readThreadShell(threadRef)?.projectId : undefined)}
+          source={{ key: codeText }}
+          copyMarkdown={`\`${codeText}\``}
+          openIssueLink={openIssueLink}
+        >
+          <code {...props} className={className}>
+            {children}
+          </code>
+        </ZbanIssueLink>
       );
     }
   }
@@ -1691,6 +1715,23 @@ const CHAT_MARKDOWN_COMPONENTS = {
         />
       ) : (
         <span>{label ?? gt`Thread`}</span>
+      );
+    }
+    if (href && isZbanIssueLink(href)) {
+      use(ChatMarkdownLinkRevisionContext);
+      return issuesEnabled && environmentId !== null ? (
+        <ZbanIssueLink
+          environmentId={environmentId}
+          projects={issueProjects}
+          projectId={projectId ?? (threadRef ? readThreadShell(threadRef)?.projectId : undefined)}
+          source={{ url: href }}
+          copyMarkdown={authoredMarkdownLinkSource(node) || href}
+          openIssueLink={openIssueLink}
+        >
+          {children}
+        </ZbanIssueLink>
+      ) : (
+        children
       );
     }
     if (contextReference) {
@@ -2544,6 +2585,7 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
           if (sourceControlContent || node.properties.dataInlineCode == null) return false;
           const codeText = hastPlainTextDeep(node).trim();
           return (
+            isZbanIssueKeyForm(codeText) ||
             resolveInlineCodeFileLinkMeta(codeText, cwd, imageBaseDir ?? cwd, homeDirectory) != null
           );
         }

@@ -14,6 +14,8 @@
 
 A project whose root folder holds .zban/ needs no setup, unless Settings holds another choice for it. In such a project, or one bound to a zban folder, link_issue, read_issue and list_issues take a key such as bor-y8rasw. They also find an issue that exists only in one of the project's worktrees. The issue panel shows the issue's title, status, labels and body. T3 Code offers no control that would change the issue, and no link to a web page that does not exist. In any other project, link_issue and read_issue refuse a zban key as untracked and never look it up on the git host. A text search still reaches every tracker of the project.
 
+In a chat message, a key in backticks opens the issue panel if the thread's project reads that issue. So does a Markdown link to the zban:// address that link_issue returns, for a folder of any T3 project. Both stay plain text without such an issue, and no zban address reaches a browser.
+
 ---
 
 <a id="01MB1QTEZD7DC6J7WQ8NMA35ZH"></a>
