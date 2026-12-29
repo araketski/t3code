@@ -40,7 +40,8 @@ Run one test file with `dev test -- <path>`. Upstream's rule stands: do not run 
 
 - Work in a worktree on a branch next to the main checkout (`../t3code.<topic>`), as upstream's AGENTS.md asks. Remove it after its pull request lands.
 - Commit style: Conventional Commits, as upstream.
-- Default hand-in: a pull request on `araketski/t3code` against `main`, ready for review. The fork has no CI, so the hand-in lists `dev checks` output and the review verdict.
+- Default hand-in: a pull request on `araketski/t3code` against `main`. The fork has no CI, so the pull request lists `dev checks` output and the review verdict.
+- Agents merge. Once `dev checks` passes on the head and the required review has no open findings, the lead agent squash-merges with `gh pr merge <n> --repo araketski/t3code --squash --delete-branch` (sync pull requests use `--merge` to keep upstream history), then removes the worktree. The owner does not merge by hand.
 - Upstream syncs: branch `sync/upstream-<YYYYMMDD>` from `main`, `git merge upstream/main`, resolve conflicts, `git fetch origin`, run `dev checks`, open a pull request (ADR-2). Never rebase or force-push `main`.
 - Review: every pull request head gets an independent review before merge. Exempt: changes to `.zban/` only, and upstream sync pull requests without conflicts. Sensitive paths, where any change gets `thermo-nuclear-review`: `apps/desktop/src/updates/`, `scripts/build-desktop-artifact.ts`, `packages/issue-tracker-zban/`, `dev.toml`, `scripts/fork/`, and anything touching authentication, secrets or credentials.
 - Temporary files: never hardcode `/tmp`; use writable disk-backed `$TMPDIR` (otherwise `mkdir -p -m 700 "$HOME/.tmp"` and export `TMPDIR="$HOME/.tmp"`), create scratch dirs with `mktemp -d "$TMPDIR/agent.XXXXXXXX"`, prefer `$XDG_RUNTIME_DIR` for Unix sockets, and remove your own temp files when done.
