@@ -31,6 +31,7 @@ import type {
   IssueRef,
 } from "@t3tools/contracts/issue";
 import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
+import { isWebUrl } from "@t3tools/shared/url";
 import { formatCount } from "@t3tools/shared/usageFormat";
 import {
   CheckIcon,
@@ -91,7 +92,12 @@ import { IssueThreadLinks } from "./IssueThreadLinks";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout";
 import { ReactionBar } from "../pullRequest/PullRequestReactions";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
-import { IssueGlyph, issueTrackerPresentation, issueStatePresentation } from "./issuePresentation";
+import {
+  IssueGlyph,
+  issueTrackerPresentation,
+  issueStatePresentation,
+  showsIssueAuthor,
+} from "./issuePresentation";
 
 function IssueReactionBar({
   reactions,
@@ -526,7 +532,7 @@ export function IssueDetailPanel({
           title={gt`Could not load this issue`}
           error={detailQuery.error}
           onRetry={detailQuery.refresh}
-          {...(hostUrl
+          {...(hostUrl && isWebUrl(hostUrl)
             ? {
                 host: {
                   url: hostUrl,
@@ -740,18 +746,24 @@ export function IssueDetailPanel({
             <span className="min-w-0 truncate font-medium text-muted-foreground">
               {detail.scope}
             </span>
-            <InlineButton
-              className={cn("shrink-0 font-medium", currentState.toneClassName)}
-              aria-label={gt`Open ${{ issue: detail.displayKey }} on ${{ provider: tracker.providerName }}`}
-              render={<a href={detail.url} target="_blank" rel="noopener noreferrer" />}
-              onClick={(event) => {
-                event.preventDefault();
-                void openLink(detail.url, { event }).catch(console.error);
-              }}
-            >
-              {detail.displayKey}
-              <ExternalLinkIcon aria-hidden className="size-2.5" />
-            </InlineButton>
+            {isWebUrl(detail.url) ? (
+              <InlineButton
+                className={cn("shrink-0 font-medium", currentState.toneClassName)}
+                aria-label={gt`Open ${{ issue: detail.displayKey }} on ${{ provider: tracker.providerName }}`}
+                render={<a href={detail.url} target="_blank" rel="noopener noreferrer" />}
+                onClick={(event) => {
+                  event.preventDefault();
+                  void openLink(detail.url, { event }).catch(console.error);
+                }}
+              >
+                {detail.displayKey}
+                <ExternalLinkIcon aria-hidden className="size-2.5" />
+              </InlineButton>
+            ) : (
+              <span className={cn("shrink-0 font-medium", currentState.toneClassName)}>
+                {detail.displayKey}
+              </span>
+            )}
             <span className="flex-1" />
             {stateControl}
             <IssueThreadLinks
@@ -849,7 +861,7 @@ export function IssueDetailPanel({
           )}
 
           <PullRequestMetaLine className="mt-2 min-h-5 text-xs text-muted-foreground">
-            <PullRequestActorLabel actor={detail.author} />
+            {showsIssueAuthor(detail) ? <PullRequestActorLabel actor={detail.author} /> : null}
             <span>
               <T>
                 opened <Var>{<RelativeTime timestamp={detail.createdAt} />}</Var>

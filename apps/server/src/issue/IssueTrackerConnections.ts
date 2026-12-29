@@ -38,6 +38,7 @@ import {
 import * as IssueTrackerRegistry from "./IssueTrackerRegistry.ts";
 
 const decoder = new TextDecoder();
+const NO_CREDENTIAL: IssueTrackerCredential = { token: "", fields: {} };
 
 export class IssueTrackerConnections extends Context.Service<
   IssueTrackerConnections,
@@ -154,14 +155,16 @@ const make = Effect.gen(function* () {
     );
 
   const current = (api: StandaloneIssueTrackerApi, accountId: IssueTrackerAccountId | null) =>
-    secrets.get(issueTrackerSecretName(api.kind, accountId)).pipe(
-      Effect.mapError(secretFailure(api.kind, "The stored credential could not be read.")),
-      Effect.flatMap((stored) =>
-        Option.isNone(stored)
-          ? Effect.succeed(disconnected(api, accountId))
-          : status(api, accountId, decodeIssueTrackerCredential(stored.value)),
-      ),
-    );
+    api.standalone.local === true
+      ? status(api, accountId, NO_CREDENTIAL)
+      : secrets.get(issueTrackerSecretName(api.kind, accountId)).pipe(
+          Effect.mapError(secretFailure(api.kind, "The stored credential could not be read.")),
+          Effect.flatMap((stored) =>
+            Option.isNone(stored)
+              ? Effect.succeed(disconnected(api, accountId))
+              : status(api, accountId, decodeIssueTrackerCredential(stored.value)),
+          ),
+        );
 
   const list: IssueTrackerConnections["Service"]["list"] = Effect.all({
     trackers: registry.standalone.pipe(
@@ -313,6 +316,8 @@ const make = Effect.gen(function* () {
     "IssueTrackerConnections.connect",
   )(function* (input) {
     const api = yield* requireTracker(input.tracker);
+    // Store clients still draw a credential form for a local tracker; nothing they send is kept.
+    if (api.standalone.local === true) return yield* status(api, null, NO_CREDENTIAL);
     const addAccount = input.addAccount === true;
     const token = input.token;
     if (token === null) {

@@ -14,6 +14,7 @@ import {
 
 import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 import * as IssueTrackerHostLive from "./IssueTrackerHostLive.ts";
+import * as ZbanProjectsLive from "./ZbanProjectsLive.ts";
 
 export class IssueTrackerRegistry extends Context.Service<
   IssueTrackerRegistry,
@@ -38,10 +39,21 @@ export function fromTrackers(
   };
 }
 
-/** Trackers that are not a git host's own. Each signs requests with a credential from Settings. */
-const STANDALONE_TRACKERS = new Map([
+/** What each driver module exports. Named because the drivers need different services. */
+interface StandaloneDriver {
+  readonly make: Effect.Effect<
+    StandaloneIssueTrackerApi,
+    never,
+    | Effect.Services<typeof import("@t3tools/issue-tracker-linear/server/driver").make>
+    | Effect.Services<typeof import("@t3tools/issue-tracker-zban/server/driver").make>
+  >;
+}
+
+/** Trackers that are not a git host's own. All but zban sign requests with a credential from Settings. */
+const STANDALONE_TRACKERS = new Map<IssueTrackerKind, () => Promise<StandaloneDriver>>([
   [IssueTrackerKind.make("linear"), () => import("@t3tools/issue-tracker-linear/server/driver")],
   [IssueTrackerKind.make("jira"), () => import("@t3tools/issue-tracker-jira/server/driver")],
+  [IssueTrackerKind.make("zban"), () => import("@t3tools/issue-tracker-zban/server/driver")],
 ]);
 
 const make = Effect.gen(function* () {
@@ -70,5 +82,7 @@ const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(IssueTrackerRegistry, make).pipe(
-  Layer.provide(Layer.merge(BuiltInDrivers.layer, IssueTrackerHostLive.layer)),
+  Layer.provide(
+    Layer.mergeAll(BuiltInDrivers.layer, IssueTrackerHostLive.layer, ZbanProjectsLive.layer),
+  ),
 );

@@ -919,11 +919,40 @@ describe("IssueService with a standalone tracker", () => {
         bindings: { ["notes" as ProjectId]: { tracker: LINEAR, scope: "ENG" } },
       });
 
-      // ENG-7 names a Linear team, not a GitHub issue number, so acme/web's GitHub is the wrong tracker.
-      const scope = yield* service
-        .projectScope("web" as ProjectId, { key: "ENG-7" })
-        .pipe(Effect.result);
-      expect(scope).not.toMatchObject({ _tag: "Success", success: { tracker: GITHUB } });
+      // ENG-7 names a Linear team and APP-K3X9MQ a zban issue, not a GitHub issue number, so
+      // acme/web's GitHub is the wrong tracker.
+      for (const key of ["ENG-7", "APP-K3X9MQ"]) {
+        const scope = yield* service.projectScope("web" as ProjectId, { key }).pipe(Effect.result);
+        expect(scope).not.toMatchObject({ _tag: "Success", success: { tracker: GITHUB } });
+      }
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("finds a local tracker's key in whichever bound folder holds it", () =>
+    Effect.gen(function* () {
+      const linear = fakeStandaloneTracker({
+        getIssueSummaries: ({ scope, keys }) =>
+          Effect.succeed(scope === "/work/two" ? keys.map((key) => issue(key)) : []),
+      });
+      const local: StandaloneIssueTrackerApi = {
+        ...linear,
+        standalone: { ...linear.standalone, local: true },
+      };
+      const service = yield* makeService({
+        // The repository's name matches the key's prefix, which says nothing about a git host's issues.
+        projects: [project({ id: "web", repository: "app" })],
+        trackers: [fakeTracker(), local],
+        bindings: {
+          ["web" as ProjectId]: {
+            tracker: LINEAR,
+            scope: "/work/one",
+            additionalScopes: ["/work/two"],
+          },
+        },
+      });
+      expect(yield* service.projectScope("web" as ProjectId, { key: "APP-K3X9MQ" })).toMatchObject({
+        scope: "/work/two",
+      });
     }).pipe(Effect.scoped),
   );
 

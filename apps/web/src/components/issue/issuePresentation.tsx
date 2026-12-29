@@ -1,9 +1,9 @@
-import type { IssueState, IssueTrackerKind } from "@t3tools/contracts/issue";
+import type { IssueState, IssueSummary, IssueTrackerKind } from "@t3tools/contracts/issue";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { CircleCheckIcon, CircleDotIcon, CircleSlashIcon, TicketIcon } from "lucide-react";
 
 import { cn } from "~/lib/utils";
-import { JiraIcon, LinearIcon, type Icon } from "~/components/Icons";
+import { JiraIcon, LinearIcon, ZbanIcon, type Icon } from "~/components/Icons";
 import { getSourceControlPresentationForKind } from "~/sourceControlPresentation";
 
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -15,6 +15,7 @@ export const IssueGlyph = { issue: CircleDotIcon } as const;
 const STANDALONE_TRACKERS: Partial<Record<string, { providerName: string; Icon: Icon }>> = {
   linear: { providerName: "Linear", Icon: LinearIcon },
   jira: { providerName: "Jira", Icon: JiraIcon },
+  zban: { providerName: "zban", Icon: ZbanIcon },
 };
 
 /** A git host's tracker wears the host's own icon and name; a standalone tracker wears its kind. */
@@ -24,6 +25,10 @@ export function issueTrackerPresentation(tracker: IssueTrackerKind | string) {
   }
   return STANDALONE_TRACKERS[tracker] ?? { providerName: tracker, Icon: TicketIcon };
 }
+
+/** A null author is a deleted account, except from zban, which names no people. */
+export const showsIssueAuthor = (issue: Pick<IssueSummary, "author"> & { tracker: string }) =>
+  issue.author !== null || issue.tracker !== "zban";
 
 /**
  * Open and completed borrow the ink the pull-request states use for open and merged, so green

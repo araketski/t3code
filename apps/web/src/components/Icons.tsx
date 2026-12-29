@@ -134,6 +134,16 @@ export const LinearIcon: Icon = (props) => (
   </svg>
 );
 
+export const ZbanIcon: Icon = (props) => (
+  <svg {...props} viewBox="0 0 24 24" fill="none">
+    <path
+      fill="currentColor"
+      d="M4 2h16a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Zm1.5 4v11h3V6h-3Zm5 0v7h3V6h-3Zm5 0v9h3V6h-3Z"
+      fillRule="evenodd"
+    />
+  </svg>
+);
+
 export const JiraIcon: Icon = (props) => (
   <svg {...props} viewBox="0 0 24 24" fill="none">
     <path

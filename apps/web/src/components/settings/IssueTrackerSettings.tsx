@@ -20,7 +20,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { issueTrackerEnvironment } from "../../state/issueTrackers";
 import { useProjects, useServerConfigs } from "../../state/entities";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { JiraIcon, LinearIcon } from "../Icons";
+import { JiraIcon, LinearIcon, ZbanIcon } from "../Icons";
 import { cn } from "~/lib/utils";
 
 import { Badge } from "../ui/badge";
@@ -40,6 +40,7 @@ type TrackerIcon = ElementType<{ className?: string }>;
 const TRACKER_ICONS: Partial<Record<string, TrackerIcon>> = {
   jira: JiraIcon,
   linear: LinearIcon,
+  zban: ZbanIcon,
 };
 
 /**
@@ -87,9 +88,17 @@ export function IssueTrackerSettings({ environmentId }: { readonly environmentId
   return (
     <SettingsSection id={searchableSetting("issue-trackers").id} title={title}>
       {trackers.flatMap((tracker) => {
+        // A local tracker needs no setup, so without a folder to pick its row has nothing to offer.
+        if (
+          tracker.local === true &&
+          tracker.account !== null &&
+          !hasIssueTrackerTeams(tracker, issueTrackerBindings(query.data))
+        )
+          return [];
         const added = accounts.filter((account) => account.tracker === tracker.tracker);
         // Another account is added from the first one's row, which stays while any is connected.
-        const canAddAccount = canAddAccounts && (tracker.connected || added.length > 0);
+        const canAddAccount =
+          canAddAccounts && tracker.local !== true && (tracker.connected || added.length > 0);
         return [tracker, ...added].map((account) => (
           <TrackerRow
             // Drafts belong to one environment; switching must not carry them over.
@@ -200,7 +209,7 @@ function TrackerRow({
             {tracker.workspace ? (
               <span className="truncate text-xs text-muted-foreground">{tracker.workspace}</span>
             ) : null}
-            {tracker.connected && tracker.account === null ? (
+            {tracker.connected && tracker.account === null && tracker.local !== true ? (
               <Badge variant="destructive" size="sm">
                 <T>Credential rejected</T>
               </Badge>
@@ -232,61 +241,63 @@ function TrackerRow({
                 values={drafts}
                 onChange={setDrafts}
               />
-              <SettingsRow
-                title={<label htmlFor={inputId}>{tracker.credential.label}</label>}
-                description={
-                  <>
-                    <T>Stored on the server.</T>
-                    {tracker.credential.helpUrl ? (
-                      <>
-                        {" "}
-                        <InlineButton
-                          render={
-                            <a
-                              href={tracker.credential.helpUrl}
-                              target="_blank"
-                              rel="noreferrer noopener"
-                            />
-                          }
+              {tracker.local === true ? null : (
+                <SettingsRow
+                  title={<label htmlFor={inputId}>{tracker.credential.label}</label>}
+                  description={
+                    <>
+                      <T>Stored on the server.</T>
+                      {tracker.credential.helpUrl ? (
+                        <>
+                          {" "}
+                          <InlineButton
+                            render={
+                              <a
+                                href={tracker.credential.helpUrl}
+                                target="_blank"
+                                rel="noreferrer noopener"
+                              />
+                            }
+                          >
+                            <T>Create one</T>
+                            <ExternalLinkIcon aria-hidden className="size-3" />
+                          </InlineButton>
+                        </>
+                      ) : null}
+                      {failure && !failure.adding ? (
+                        <span role="alert" className="block text-destructive">
+                          {failure.text}
+                        </span>
+                      ) : null}
+                    </>
+                  }
+                  control={
+                    <div className="flex w-full min-w-0 items-center gap-2 @min-[32rem]/settings-row:w-56">
+                      <SecretInput
+                        id={inputId}
+                        size="sm"
+                        className="min-w-0 flex-1"
+                        configured={tracker.connected}
+                        value=""
+                        onCommit={(next) => {
+                          if (next.trim()) void submit(next.trim());
+                        }}
+                      />
+                      {tracker.connected ? (
+                        <Button
+                          type="button"
+                          size="icon-sm"
+                          variant="ghost-destructive"
+                          onClick={() => void submit(null)}
+                          aria-label={gt`Disconnect ${{ tracker: tracker.displayName }}`}
                         >
-                          <T>Create one</T>
-                          <ExternalLinkIcon aria-hidden className="size-3" />
-                        </InlineButton>
-                      </>
-                    ) : null}
-                    {failure && !failure.adding ? (
-                      <span role="alert" className="block text-destructive">
-                        {failure.text}
-                      </span>
-                    ) : null}
-                  </>
-                }
-                control={
-                  <div className="flex w-full min-w-0 items-center gap-2 @min-[32rem]/settings-row:w-56">
-                    <SecretInput
-                      id={inputId}
-                      size="sm"
-                      className="min-w-0 flex-1"
-                      configured={tracker.connected}
-                      value=""
-                      onCommit={(next) => {
-                        if (next.trim()) void submit(next.trim());
-                      }}
-                    />
-                    {tracker.connected ? (
-                      <Button
-                        type="button"
-                        size="icon-sm"
-                        variant="ghost-destructive"
-                        onClick={() => void submit(null)}
-                        aria-label={gt`Disconnect ${{ tracker: tracker.displayName }}`}
-                      >
-                        <XIcon className="size-3.5" />
-                      </Button>
-                    ) : null}
-                  </div>
-                }
-              />
+                          <XIcon className="size-3.5" />
+                        </Button>
+                      ) : null}
+                    </div>
+                  }
+                />
+              )}
               {usable ? (
                 <ProjectBindings
                   environmentId={environmentId}
@@ -360,7 +371,11 @@ function ProjectBindings({
     <>
       <SettingsRow
         title={gt`Projects`}
-        description={gt`Pick one or more ${{ tracker: tracker.displayName }} ${{ scope: tracker.scopeNoun }}s for each project. Their issues list beside the repository's own, and agents file new issues in the first one unless asked for another.`}
+        description={
+          tracker.local === true
+            ? undefined
+            : gt`Pick one or more ${{ tracker: tracker.displayName }} ${{ scope: tracker.scopeNoun }}s for each project. Their issues list beside the repository's own, and agents file new issues in the first one unless asked for another.`
+        }
       />
       {projects.map((project) => {
         // A project bound to another tracker or account keeps that binding; this picker shows it unbound.
