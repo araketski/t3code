@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+# @mara implements ADR-2
+set -euo pipefail
+
+repo=araketski/t3code
+upstream=pingdotgg/t3code
+
+usage() {
+  cat <<USAGE
+Open a pull request on $repo that merges the newest upstream nightly into main.
+It does nothing if main already contains that nightly, a sync pull request is open or an
+earlier sync is unfinished.
+
+The merge runs in its own worktree next to the main checkout. After a conflict or a failed
+check the worktree stays for you to finish, and no pull request is opened.
+
+Usage: scripts/fork/sync-upstream [--dry-run]
+  --dry-run  Print what would be merged and stop.
+  --help     Print this text.
+USAGE
+}
+
+die() {
+  echo "sync-upstream: $*" >&2
+  exit 1
+}
+
+dry_run=
+case "$#:${1-}" in
+  0:) ;;
+  1:--dry-run) dry_run=1 ;;
+  1:--help | 1:-h) usage; exit ;;
+  *) usage >&2; exit 2 ;;
+esac
+
+cd "$(dirname "${BASH_SOURCE[0]}")/../.."
+
+git fetch --quiet --no-tags "https://github.com/$upstream" main
+git fetch --quiet --no-tags "https://github.com/$repo" main
+main=$(git rev-parse FETCH_HEAD)
+
+releases=$(gh api "repos/$upstream/releases?per_page=100" --jq '.[] | select(.draft | not) | "\(.tag_name) \(.target_commitish)"')
+newest=$(grep -E '^v[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{8}\.[0-9]+ [0-9a-f]{40}$' <<<"$releases" | sort -rV | sed -n 1p) ||
+  die "found no nightly in the last 100 upstream releases"
+read -r tag commit <<<"$newest"
+git cat-file -e "$commit^{commit}" || die "$tag is at $commit, which is not on upstream's main"
+
+if git merge-base --is-ancestor "$commit" "$main"; then
+  echo "up to date: main contains $tag"
+  exit 0
+fi
+
+open=$(gh pr list --repo "$repo" --state open --limit 100 --json url,headRefName \
+  --jq '.[] | select(.headRefName | startswith("sync/upstream-")) | .url')
+if [[ -n $open ]]; then
+  echo "waiting: $tag is new, but a sync pull request is still open: $open"
+  exit 0
+fi
+
+checkout=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
+worktree=$checkout.sync-upstream
+if [[ -e $worktree ]]; then
+  echo "waiting: $tag is new, but an earlier sync is unfinished in $worktree: finish it, or remove it and its branch"
+  exit 0
+fi
+
+count=$(git rev-list --count "$main..$commit")
+echo "new: $tag ($commit), $count commits"
+[[ -z $dry_run ]] || exit 0
+
+branch=sync/upstream-${tag##*-nightly.}
+
+git worktree add --quiet --no-track -b "$branch" "$worktree" "$main"
+cd "$worktree"
+if ! git merge --quiet --no-ff -m "chore(sync): merge upstream $tag" "$commit"; then
+  conflicts=$(git diff --name-only --diff-filter=U)
+  die "merging $tag stopped in $worktree. Conflicts:"$'\n'"${conflicts:-none, see the message above}"
+fi
+
+{ dev setup && dev checks; } </dev/null ||
+  die "$tag merged without conflicts, but the checks failed in $worktree on branch $branch"
+
+workflows=$(git diff --name-only --diff-filter=A "$main" HEAD -- .github/workflows)
+git push --quiet origin "$branch"
+url=$(gh pr create --repo "$repo" --base main --head "$branch" --title "chore(sync): merge upstream $tag" --body "## Why
+
+Upstream published $tag. This brings its $count new commits into the fork (ADR-2).
+
+## Verification
+
+- Merged without conflicts, so FORK.md exempts it from review.
+- \`dev checks\` passed on $(git rev-parse HEAD).
+
+## Merging
+
+- Use \`gh pr merge --merge\`, not a squash, to keep upstream's history.
+- New upstream workflows to disable after the merge: ${workflows:-none}
+
+Opened by \`scripts/fork/sync-upstream\`.")
+echo "opened: $url"
+
+cd "$checkout"
+git worktree remove --force "$worktree"
+git branch --quiet -D "$branch"

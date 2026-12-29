@@ -39,11 +39,11 @@ Rejected: editing AGENTS.md in place (conflicts on most upstream merges); a CLAU
 | Status         | Accepted                              |
 | Contributes to | [GOAL-1](#01MB1PGJSR2TDFYMB9ZQZM1D0J) |
 
-A sync branch merges upstream/main into the fork's main and lands through a pull request on araketski/t3code. main is never force-pushed. git diff upstream/main...main shows the fork delta.
+A sync branch merges the commit of upstream's newest nightly into the fork's main and lands through a pull request on araketski/t3code. An hourly T3 Code workflow on the owner's always-on machine, ~/.t3/workflows/upstream-sync.ts, runs the script that opens it. The script stops at a conflict or a failed check, and only then does the workflow start an agent, which reports to the owner. main is never force-pushed. git diff upstream/main...main shows the fork delta.
 
 Non-goals: a linear fork history.
 
-Rejected: rebasing the fork stack in a pull request (the rebased commits duplicate the ones already on main, so landing it needs a force-push of main).
+Rejected: a webhook (only an admin of the upstream repository can add one, and GitHub does not tell a fork about upstream's changes); a scheduled agent (it costs a turn even when nothing is new); upstream/main's tip (it holds commits that upstream has not released yet); a GitHub Actions schedule (dev, zban and mara are not on its runners, and it cannot hand a conflict to an agent); rebasing the fork stack in a pull request (the rebased commits duplicate the ones already on main, so landing it needs a force-push of main).
 
 ---
 
