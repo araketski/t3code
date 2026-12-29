@@ -4,6 +4,7 @@ import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { describe, expect, it } from "vite-plus/test";
 
 import { mayContainStandaloneIssueLink, resolveIssueLinkTarget } from "./issueLinks.ts";
+import { zbanIssueLinks } from "./zbanIssueLinks.ts";
 
 const project = (id: string, repository: string, origin?: string) =>
   ({
@@ -105,6 +106,59 @@ describe("resolveIssueLinkTarget", () => {
       both("https://linear.app/othercorp/issue/WEB-17"),
       both("https://linear.app/acme/issue/WEB-17"),
     ]).toEqual(["p2", "p1"]);
+  });
+
+  // @mara verifies REQ-ZBAN-ISSUES
+  // @mara verifies ADR-5
+  it("reads a zban link only in a folder the server offers", () => {
+    const zban = IssueTrackerKind.make("zban");
+    const [p1, p2] = [ProjectId.make("p1"), ProjectId.make("p2")];
+    const trackers = {
+      trackers: [
+        {
+          tracker: zban,
+          displayName: "zban",
+          host: "zban",
+          scopeNoun: "folder",
+          local: true,
+          credential: { label: "Nothing to enter", helpUrl: null },
+          connected: true,
+          account: "me",
+          detail: null,
+          scopes: ["/work/my app", "/work/web", "/work/other"].map((key) => ({ key, name: key })),
+        },
+      ],
+      bindings: {
+        [p1]: { tracker: zban, scope: "/work/my app" },
+        [p2]: { tracker: zban, scope: "/work/web", additionalScopes: ["/work/my app"] },
+      },
+    };
+    expect(zbanIssueLinks("app-k3x9mq", p2, trackers)).toEqual([
+      "zban:///work/web/app-k3x9mq",
+      "zban:///work/my%20app/app-k3x9mq",
+    ]);
+    const resolve = (url: string) => resolveIssueLinkTarget({ url, projects, trackers })?.ref;
+    expect(resolve("zban:///work/my%20app/app-k3x9mq")).toEqual({
+      projectId: "p1",
+      tracker: "zban",
+      host: "zban",
+      scope: "/work/my app",
+      key: "APP-K3X9MQ",
+    });
+    expect(resolve("zban:///work/web/app-k3x9mq")).toMatchObject({ projectId: "p2" });
+    // No project is bound to this folder, so another zban project reads it.
+    expect(resolve("zban:///work/other/app-k3x9mq")).toMatchObject({
+      projectId: "p1",
+      scope: "/work/other",
+    });
+    for (const url of [
+      "zban:///etc/app-k3x9mq",
+      "zban:///work/web/../../etc/app-k3x9mq",
+      "zban:///work/web/nested/app-k3x9mq",
+      "zban://host/work/web/app-k3x9mq",
+      "zban:///work/web/app-k3x9mq?x=1",
+    ])
+      expect(resolve(url)).toBeUndefined();
   });
 
   it.each([

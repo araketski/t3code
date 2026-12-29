@@ -13,6 +13,7 @@ import {
 
 import { sourceControlClients } from "./sourceControlClients.ts";
 import type { EnvironmentProject } from "./state/shell.ts";
+import { isZbanIssueLink, resolveZbanIssueLink } from "./zbanIssueLinks.ts";
 
 type LinkProject = Pick<EnvironmentProject, "id" | "environmentId" | "repositoryIdentity">;
 
@@ -96,6 +97,8 @@ function resolveStandaloneIssueLink<Project extends LinkProject>(
   trackers: IssueTrackerConnectionList | undefined,
   preferredProjectId: string | undefined,
 ): { readonly project: Project; readonly ref: IssueRef } | null {
+  if (trackers !== undefined && isZbanIssueLink(url))
+    return resolveZbanIssueLink(url, projects, trackers, preferredProjectId);
   const parsed = trackers === undefined ? null : parseStandaloneIssueLink(url);
   if (parsed === null || trackers === undefined) return null;
   const { tracker, link } = parsed;
