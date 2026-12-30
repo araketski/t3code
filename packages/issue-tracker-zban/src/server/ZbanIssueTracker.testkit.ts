@@ -1,5 +1,9 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Drives real git repositories in the integration tests.
 import * as NodeChildProcess from "node:child_process";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Reads issue file mtimes in the integration tests.
+import * as NodeFS from "node:fs";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Resolves repo-relative issue paths in the integration tests.
+import * as NodePath from "node:path";
 import { expect } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -7,7 +11,15 @@ import * as Path from "effect/Path";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { StandaloneIssueTrackerApi } from "@t3tools/source-control-core/server/IssueTracker";
 
-import { issueHistoryLogArgs, parseIssueHistoryBlobs } from "./copyChoice.ts";
+import {
+  dirtyIssuePathsStatusArgs,
+  issueHistoryLogArgs,
+  issueUpdateTimesLogArgs,
+  parseDirtyIssuePaths,
+  parseIssueHistoryBlobs,
+  parseIssueUpdateTimes,
+  toIsoUtc,
+} from "./copyChoice.ts";
 import * as ZbanIssueTracker from "./ZbanIssueTracker.ts";
 import * as ZbanProjects from "./ZbanProjects.ts";
 import * as ZbanThreads from "./ZbanThreads.ts";
@@ -72,6 +84,8 @@ export interface TestLink {
   readonly run?: "active" | "completed";
   readonly role?: string | null;
   readonly model?: string;
+  readonly issueCount?: number;
+  readonly pullRequests?: ReadonlyArray<ZbanThreads.LinkedThreadPullRequest>;
 }
 
 const TEST_GIT_CONFIG = [
@@ -83,11 +97,16 @@ const TEST_GIT_CONFIG = [
   "commit.gpgsign=false",
 ] as const;
 
-export const git = (cwd: string, args: ReadonlyArray<string>): string =>
+export const git = (
+  cwd: string,
+  args: ReadonlyArray<string>,
+  env?: Readonly<Record<string, string>>,
+): string =>
   NodeChildProcess.execFileSync("git", [...TEST_GIT_CONFIG, ...args], {
     cwd,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
+    ...(env === undefined ? {} : { env: { ...process.env, ...env } }),
   });
 
 export const writeText = (file: string, contents: string) =>
@@ -98,9 +117,9 @@ export const writeText = (file: string, contents: string) =>
     yield* fileSystem.writeFileString(file, contents);
   });
 
-export const commitAll = (cwd: string, message: string) => {
+export const commitAll = (cwd: string, message: string, env?: Readonly<Record<string, string>>) => {
   git(cwd, ["add", "-A"]);
-  git(cwd, ["commit", "--quiet", "-m", message]);
+  git(cwd, ["commit", "--quiet", "-m", message], env);
 };
 
 export const initTestRepo = (
@@ -166,6 +185,43 @@ const testIssueHistoryBlobs = (
   return result;
 };
 
+const runTestGit = (cwd: string, args: ReadonlyArray<string>): string | null => {
+  try {
+    return git(cwd, args);
+  } catch {
+    return null;
+  }
+};
+
+const testIssueUpdateTimes = (
+  input: {
+    readonly root: string;
+    readonly folders: ReadonlyArray<string>;
+  },
+  subpath = "",
+): ReadonlyMap<string, ReadonlyMap<string, string>> => {
+  const zbanPrefix = subpath === "" ? ".zban/" : `${subpath}/.zban/`;
+  const result = new Map<string, ReadonlyMap<string, string>>();
+  for (const folder of new Set(input.folders)) {
+    const worktreeRoot =
+      subpath === "" ? folder : folder.slice(0, folder.length - subpath.length - 1);
+    const logOutput = runTestGit(worktreeRoot, issueUpdateTimesLogArgs("HEAD", zbanPrefix));
+    const statusOutput = runTestGit(worktreeRoot, dirtyIssuePathsStatusArgs(zbanPrefix));
+    if (logOutput === null || statusOutput === null) continue;
+    const times = parseIssueUpdateTimes(logOutput, zbanPrefix);
+    for (const { key, relativePath } of parseDirtyIssuePaths(statusOutput, zbanPrefix)) {
+      try {
+        const file = NodePath.join(worktreeRoot, relativePath);
+        times.set(key, toIsoUtc(NodeFS.statSync(file).mtimeMs));
+      } catch {
+        // The file vanished after status; keep its commit time.
+      }
+    }
+    result.set(folder, times);
+  }
+  return result;
+};
+
 const makeTestProjects = (repoRoot: string, subpath = "") => {
   const scope = subpath === "" ? repoRoot : `${repoRoot}/${subpath}`;
   return {
@@ -192,7 +248,8 @@ const makeTestProjects = (repoRoot: string, subpath = "") => {
         readonly keys: ReadonlyArray<string>;
       }>;
     }) => Effect.sync(() => testIssueHistoryBlobs(input, subpath)),
-    issueUpdateTimes: () => Effect.succeed(new Map()),
+    issueUpdateTimes: (input: { readonly root: string; readonly folders: ReadonlyArray<string> }) =>
+      Effect.sync(() => testIssueUpdateTimes(input, subpath)),
   };
 };
 
@@ -211,8 +268,8 @@ const makeTestThreads = (
             role: link.role === undefined ? "implementation" : link.role,
             run: link.run ?? "active",
             worktreePath: link.worktreePath,
-            issueCount: 1,
-            pullRequests: [],
+            issueCount: link.issueCount ?? 1,
+            pullRequests: link.pullRequests ?? [],
           }))
         : [],
     ),

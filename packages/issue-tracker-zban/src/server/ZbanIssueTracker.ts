@@ -26,6 +26,7 @@ import {
 import type {
   IssueCapabilities,
   IssueLabel,
+  IssueListSort,
   IssueListState,
   IssueState,
   StandaloneIssueTrackerDescriptor,
@@ -43,6 +44,7 @@ import {
   detectHashAlgorithm,
   gitBlobHash,
   type IssueCopyCandidate,
+  toIsoUtc,
   warningIssueKeys,
 } from "./copyChoice.ts";
 import { issueActivity } from "./issueActivity.ts";
@@ -70,7 +72,7 @@ const CAPABILITIES: IssueCapabilities = {
   assignees: false,
   reactions: false,
   templates: false,
-  linkedPullRequests: false,
+  linkedPullRequests: true,
   events: false,
   search: true,
 };
@@ -110,6 +112,11 @@ interface ChosenFolder {
   readonly inProjectFolder: boolean;
 }
 
+interface ResolvedIssueSummary {
+  readonly issue: IssueSummary;
+  readonly folder: string;
+}
+
 type ZbanCall<A> = (input: {
   readonly directory: string;
   readonly bin: string;
@@ -133,7 +140,7 @@ function toLabels({ type, priority, tags }: ZbanIssue): ReadonlyArray<IssueLabel
 }
 
 /** The link names the project's own folder; zban's names the one a symlink leads to. */
-function toSummary(directory: string, issue: ZbanIssue): TrackerIssueSummary {
+function toSummary(directory: string, issue: ZbanIssue, updatedAt?: string): TrackerIssueSummary {
   return {
     key: issue.id.toUpperCase(),
     displayKey: issue.id,
@@ -142,8 +149,7 @@ function toSummary(directory: string, issue: ZbanIssue): TrackerIssueSummary {
     author: null,
     state: toState(issue),
     createdAt: issue.created_at,
-    // zban records no update time, and pages arrive by creation time.
-    updatedAt: issue.created_at,
+    updatedAt: toIsoUtc(updatedAt ?? issue.created_at),
     closedAt: issue.closed_at,
     assignees: [],
     labels: toLabels(issue),
@@ -171,8 +177,9 @@ function toTrackerError(operation: string, cause: unknown): IssueTrackerError {
   return new IssueTrackerError({ tracker: ZBAN_KIND, operation, reason, detail, cause });
 }
 
-/** Newest first. The key orders issues of the same second, so a page can end between them. */
-const positionOf = (issue: TrackerIssueSummary) => `${issue.createdAt} ${issue.displayKey}`;
+/** Newest first. The key orders issues of the same time, so a page can end between them. */
+const positionOf = (issue: TrackerIssueSummary, sort: IssueListSort) =>
+  `${toIsoUtc(sort === "created" ? issue.createdAt : issue.updatedAt)} ${issue.displayKey}`;
 
 const EMPTY_HISTORY: ReadonlySet<string> = new Set();
 
@@ -523,17 +530,21 @@ export const make = Effect.gen(function* () {
     held: ReadonlyArray<string>,
     chosen: ReadonlyMap<string, ChosenFolder>,
   ) {
+    const withFolder = (
+      from: string,
+      issues: ReadonlyArray<IssueSummary>,
+    ): ReadonlyArray<ResolvedIssueSummary> => issues.map((issue) => ({ issue, folder: from }));
     const readScope = (fallbackKeys: ReadonlyArray<string>) =>
       fallbackKeys.length === 0
-        ? Effect.succeed<ReadonlyArray<IssueSummary>>([])
+        ? Effect.succeed<ReadonlyArray<ResolvedIssueSummary>>([])
         : run(operation, scope, (at) => getIssues({ ...at, keys: fallbackKeys })).pipe(
-            Effect.map((page) => page.issues),
+            Effect.map((page) => withFolder(scope, page.issues)),
           );
     const inProject = (subset: ReadonlyArray<string>) =>
       subset.filter((key) => chosen.get(key)?.inProjectFolder === true);
     if (folder === scope) {
       return yield* run(operation, scope, (at) => getIssues({ ...at, keys: held })).pipe(
-        Effect.map((page) => page.issues),
+        Effect.map((page) => withFolder(scope, page.issues)),
       );
     }
     return yield* run(operation, folder, (at) => getIssues({ ...at, keys: held })).pipe(
@@ -541,7 +552,9 @@ export const make = Effect.gen(function* () {
         const returned = new Set(issues.map((issue) => issue.id.toLowerCase()));
         const warned = warningIssueKeys(warnings);
         const fallbackKeys = inProject(held.filter((key) => warned.has(key) || !returned.has(key)));
-        return readScope(fallbackKeys).pipe(Effect.map((fallback) => [...issues, ...fallback]));
+        return readScope(fallbackKeys).pipe(
+          Effect.map((fallback) => [...withFolder(folder, issues), ...fallback]),
+        );
       }),
       Effect.catchIf(
         ({ reason }) => reason !== "missing-tool",
@@ -619,7 +632,7 @@ export const make = Effect.gen(function* () {
                 },
                 { concurrency: 8 },
               );
-              return { succeeded, issues };
+              return { folder, succeeded, issues };
             }),
           ),
           Effect.orElseSucceed(() => null),
@@ -632,17 +645,32 @@ export const make = Effect.gen(function* () {
       for (const heldKey of overlay.succeeded) succeededOverrides.add(heldKey);
     }
     const issues = new Map<string, IssueSummary>();
+    const folderByKey = new Map<string, string>();
     for (const issue of matching.issues) {
-      if (!succeededOverrides.has(issue.id.toLowerCase())) {
-        issues.set(issue.id.toLowerCase(), issue);
+      const id = issue.id.toLowerCase();
+      if (!succeededOverrides.has(id)) {
+        issues.set(id, issue);
+        folderByKey.set(id, scope);
       }
     }
     for (const overlay of overlays) {
       if (overlay === null) continue;
-      for (const issue of overlay.issues) issues.set(issue.id.toLowerCase(), issue);
+      for (const issue of overlay.issues) {
+        const id = issue.id.toLowerCase();
+        issues.set(id, issue);
+        folderByKey.set(id, overlay.folder);
+      }
     }
-    return { issues, chosenLinked };
+    return { issues, folderByKey, chosenLinked };
   });
+
+  const loadUpdateTimes = (scope: string, folders: Iterable<string>) => {
+    const unique = [...new Set(folders)];
+    if (unique.length === 0) {
+      return Effect.succeed(new Map<string, ReadonlyMap<string, string>>());
+    }
+    return projects.issueUpdateTimes({ root: scope, folders: unique });
+  };
 
   const api: StandaloneIssueTrackerApi = {
     kind: ZBAN_KIND,
@@ -678,12 +706,11 @@ export const make = Effect.gen(function* () {
       const status = STATUSES[input.state];
       const search = input.query?.trim();
       const key = search?.toLowerCase();
-      const { issues: found, chosenLinked } = yield* listResolvedIssues(
-        "listIssues",
-        input.scope,
-        status,
-        search || undefined,
-      );
+      const {
+        issues: found,
+        folderByKey,
+        chosenLinked,
+      } = yield* listResolvedIssues("listIssues", input.scope, status, search || undefined);
       // zban searches titles and bodies, never keys.
       if (key !== undefined && isIssueKey(key)) {
         const resolved = chosenLinked.get(key);
@@ -697,24 +724,43 @@ export const make = Effect.gen(function* () {
                 chosenLinked,
               )
             : yield* readRawSummaries("listIssues", input.scope, [key]);
-        for (const issue of named) {
+        for (const { issue, folder } of named) {
+          const id = issue.id.toLowerCase();
           if (input.state === "all" || issue.state === input.state) {
-            found.set(issue.id.toLowerCase(), issue);
+            found.set(id, issue);
+            folderByKey.set(id, folder);
           }
         }
       }
       // Each call reads the whole folder anyway, so pages are cut here, after the label filter.
+      const filtered = [...found.entries()].filter(([, issue]) => labelled(issue));
+      const resolvedItems = filtered.map(([id, issue]) => ({
+        id,
+        issue,
+        folder: folderByKey.get(id) ?? input.scope,
+      }));
+      const updateTimes = yield* loadUpdateTimes(
+        input.scope,
+        resolvedItems.map(({ folder }) => folder),
+      );
+      const sort = input.sort ?? "updated";
       const { cursor } = input;
-      const rest = [...found.values()]
-        .filter(labelled)
-        .map((issue) => toSummary(input.scope, issue))
-        .filter((issue) => cursor === undefined || positionOf(issue) < cursor)
-        .sort((a, b) => (positionOf(a) < positionOf(b) ? 1 : -1));
+      const rest = resolvedItems
+        .map(({ id, issue, folder }) =>
+          toSummary(input.scope, issue, updateTimes.get(folder)?.get(id)),
+        )
+        .filter((issue) => cursor === undefined || positionOf(issue, sort) < cursor)
+        .sort((a, b) => {
+          const left = positionOf(a, sort);
+          const right = positionOf(b, sort);
+          return left < right ? 1 : left > right ? -1 : 0;
+        });
       const items = rest.slice(0, input.limit);
       const last = items.at(-1);
       return {
         items,
-        nextCursor: rest.length > items.length && last !== undefined ? positionOf(last) : null,
+        nextCursor:
+          rest.length > items.length && last !== undefined ? positionOf(last, sort) : null,
       };
     }),
 
@@ -742,7 +788,13 @@ export const make = Effect.gen(function* () {
     getIssueSummaries: Effect.fn("ZbanIssueTracker.getIssueSummaries")(function* (input) {
       yield* requireScope("getIssueSummaries", input.scope);
       const raw = yield* readRawSummaries("getIssueSummaries", input.scope, input.keys);
-      return raw.map((issue) => toSummary(input.scope, issue));
+      const updateTimes = yield* loadUpdateTimes(
+        input.scope,
+        raw.map(({ folder }) => folder),
+      );
+      return raw.map(({ issue, folder }) =>
+        toSummary(input.scope, issue, updateTimes.get(folder)?.get(issue.id.toLowerCase())),
+      );
     }),
 
     getIssue: Effect.fn("ZbanIssueTracker.getIssue")(function* (input) {
@@ -783,7 +835,8 @@ export const make = Effect.gen(function* () {
         ),
       );
       const { issue } = loaded;
-      const summary = toSummary(input.scope, issue);
+      const updateTimes = yield* loadUpdateTimes(input.scope, [loaded.folder]);
+      const summary = toSummary(input.scope, issue, updateTimes.get(loaded.folder)?.get(key));
       const scopeIssue =
         loaded.folder !== input.scope && choice.inProjectFolder
           ? yield* run("getIssue", input.scope, (at) => getIssue({ ...at, key })).pipe(
@@ -802,12 +855,10 @@ export const make = Effect.gen(function* () {
       const refKeys = referencedIssueKeys(relations);
       const linked = new Map<string, IssueSummary>();
       if (refKeys.length > 0) {
-        const linkedSummaries: ReadonlyArray<IssueSummary> = yield* readRawSummaries(
-          "getIssue",
-          input.scope,
-          refKeys,
-        ).pipe(Effect.orElseSucceed((): ReadonlyArray<IssueSummary> => []));
-        for (const item of linkedSummaries) linked.set(item.id.toLowerCase(), item);
+        const linkedSummaries = yield* readRawSummaries("getIssue", input.scope, refKeys).pipe(
+          Effect.orElseSucceed((): ReadonlyArray<ResolvedIssueSummary> => []),
+        );
+        for (const { issue: item } of linkedSummaries) linked.set(item.id.toLowerCase(), item);
       }
       // Safe while edit is false; enabling edits later must strip this generated footer first.
       const body = formatIssueBody({ scope: input.scope, issue, relations, linked });
@@ -824,7 +875,6 @@ export const make = Effect.gen(function* () {
         states: [],
         commentsCursor: null,
         events: [],
-        linkedPullRequests: [],
       };
     }),
 
