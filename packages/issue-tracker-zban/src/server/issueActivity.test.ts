@@ -15,6 +15,7 @@ const thread = (
   role,
   run,
   linkedAt: "2026-12-01T10:00:00.000Z",
+  worktreePath: null,
 });
 
 // @mara verifies REQ-ZBAN-ACTIVITY
@@ -60,4 +61,14 @@ it("tells who works on an issue from the threads it is linked to", () => {
   ]);
   // The status decides, as a reopened issue's file can keep the old time.
   expect(issueActivity({ ...open, closedAt }, []).comments).toEqual([]);
+
+  const worktreeClosed = { ...closed, projectFolderClosed: false } as const;
+  expect(names(worktreeClosed, threads)).toEqual(["Claude Opus 5.6"]);
+  expect(issueActivity(worktreeClosed, [threads[1]!]).comments.map(({ body }) => body)).toContain(
+    "Closed",
+  );
+  expect(names({ ...closed, projectFolderClosed: true }, threads)).toEqual([]);
+  expect(names({ ...open, closedAt, projectFolderClosed: true }, threads)).toEqual([
+    "Claude Opus 5.6",
+  ]);
 });
