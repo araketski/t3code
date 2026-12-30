@@ -23,12 +23,12 @@ const decodeWork = Schema.decodeUnknownEffect(
     Schema.Struct({
       id: ThreadId,
       model: Schema.NullOr(Schema.String),
-      prompt: Schema.NullOr(Schema.String),
+      task: Schema.NullOr(Schema.String),
     }),
   ),
 );
 
-/** `taskPrompt` opens a delegated task with its role, which T3 stores nowhere else by child. */
+/** `taskPrompt` opens a child's first message with its role, on this server or another one. */
 const ROLE_LINE = /^Act as the (\w+) sub-agent for this task\./;
 
 function runOf(shell: OrchestrationV2ThreadShell): ZbanThreads.LinkedThread["run"] {
@@ -59,18 +59,21 @@ const make = Effect.gen(function* () {
       if (linked.threads.length === 0) return [];
       const threadIds = linked.threads.map(({ id }) => id);
       const { threads, archivedThreads } = yield* store.getShellSnapshot({ threadIds });
-      // A thread's own model is the one its next run will use.
+      // A thread's own model is the one its next run will use, so the last run that was not only
+      // queued tells which one works or worked.
       const rows = yield* sql`
         SELECT t.thread_id AS id,
           (SELECT json_extract(run.payload_json, '$.modelSelection.model')
             FROM orchestration_v2_projection_runs AS run
             WHERE run.thread_id = t.thread_id
-              AND json_extract(run.payload_json, '$.startedAt') IS NOT NULL
+              AND run.status <> 'queued'
+              AND NOT (run.status = 'cancelled'
+                AND json_extract(run.payload_json, '$.startedAt') IS NULL)
             ORDER BY run.ordinal DESC LIMIT 1) AS model,
-          (SELECT substr(json_extract(task.payload_json, '$.prompt'), 1, 100)
-            FROM orchestration_v2_projection_subagents AS task
-            WHERE task.child_thread_id = t.thread_id AND task.origin = 'app_owned'
-            ORDER BY task.started_at, task.subagent_id LIMIT 1) AS prompt
+          (SELECT substr(json_extract(message.payload_json, '$.text'), 1, 100)
+            FROM orchestration_v2_projection_messages AS message
+            WHERE message.thread_id = t.thread_id AND message.role = 'user'
+            ORDER BY message.created_at, message.message_id LIMIT 1) AS task
         FROM orchestration_v2_projection_threads AS t
         WHERE ${sql.in("t.thread_id", threadIds)}
       `.pipe(NodeSqliteClient.readOnly, Effect.flatMap(decodeWork));
@@ -78,12 +81,12 @@ const make = Effect.gen(function* () {
       return [...threads, ...archivedThreads].flatMap((shell) => {
         const link = shell.issues?.find((candidate) => threadIssueKeysEqual(candidate, key));
         if (link === undefined) return [];
-        const { model, prompt } = work.get(shell.id) ?? { model: null, prompt: null };
+        const { model, task } = work.get(shell.id) ?? { model: null, task: null };
         return [
           {
             id: shell.id,
             model: model ?? shell.modelSelection.model,
-            role: prompt?.match(ROLE_LINE)?.[1] ?? null,
+            role: task?.match(ROLE_LINE)?.[1] ?? null,
             linkedAt: link.linkedAt,
             run: runOf(shell),
           },

@@ -29,7 +29,7 @@ Left out: mentions in chat, review verdicts, the git history of the issue file, 
 ## Summary of Changes
 
 - `issueActivity.ts` in the zban package holds the rules for Activity and Assignees. `ZbanThreadsLive.ts` on the server hands it the linked threads. The only upstream edit is the wiring in `IssueTrackerRegistry.ts`.
-- The role comes from T3 Code's record of the delegated task, the state from the thread snapshot, the model from the run that used it.
+- The role comes from the line T3 Code puts first in a delegated thread, the state from the thread snapshot, the model from the run that used it.
 - Proven in a dev build with a demo project: the entries, the click into a worker's thread, and Assignees before and after the worker's run ended. The panel shows a change after Refresh or its 30 second cache.
-- Tried and dropped: reading the role from the stored `delegate_task` call (a call can mention another thread, and a blocking call names no child until it ends) and the state from the newest run (a held or cancelled follow-up hides the run that works).
+- Tried and dropped: reading the role from the stored `delegate_task` call (a call can mention another thread, and a blocking call names no child until it ends) or from the task record (another server's children have none here) and the state from the newest run (a held or cancelled follow-up hides the run that works).
 - Requirement REQ-ZBAN-ACTIVITY, decision ADR-5.

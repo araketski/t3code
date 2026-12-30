@@ -4,7 +4,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
-import { EventId, NodeId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { MessageId, NodeId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ThreadIssueLink } from "@t3tools/contracts/issue";
 import type {
   OrchestrationV2AppThread,
@@ -14,12 +14,13 @@ import * as ZbanThreads from "@t3tools/issue-tracker-zban/server/ZbanThreads";
 import { ZBAN_KIND } from "@t3tools/issue-tracker-zban/shared/zban";
 
 import {
+  makeMessage,
   makeNode,
   makeRun,
   makeThread,
+  messageUpdatedEvent,
   nodeUpdatedEvent,
   runEvent,
-  TEST_PROVIDER_DRIVER,
   TEST_PROVIDER_INSTANCE_ID,
   threadCreatedEvent,
 } from "../../testkit/PersistenceFixtures.ts";
@@ -83,39 +84,18 @@ it.effect("tells what each linked thread was asked to do, how it stands and whic
             ),
           );
       });
-    const delegate = (child: string, role: "implementation" | "review" | "test", task: string) => {
-      const id = NodeId.make(`task:${child}`);
-      return store.apply({
-        id: EventId.make(`event:task:${child}`),
-        type: "subagent.updated",
-        threadId: lead,
-        nodeId: id,
-        driver: TEST_PROVIDER_DRIVER,
-        providerInstanceId: TEST_PROVIDER_INSTANCE_ID,
-        occurredAt: now,
-        payload: {
-          id,
-          threadId: lead,
-          runId: null,
-          parentNodeId: NodeId.make("lead-root"),
-          origin: "app_owned",
-          createdBy: "agent",
-          driver: TEST_PROVIDER_DRIVER,
-          providerInstanceId: TEST_PROVIDER_INSTANCE_ID,
-          providerThreadId: null,
-          childThreadId: ThreadId.make(child),
-          nativeTaskRef: null,
-          prompt: taskPrompt({ role, task }),
-          title: null,
-          model: null,
-          status: "running",
-          result: null,
-          startedAt: now,
-          completedAt: null,
-          updatedAt: now,
-        },
-      });
-    };
+    const say = (thread: string, id: string, text: string, at = now) =>
+      store.apply(
+        messageUpdatedEvent(
+          `event:message:${id}`,
+          makeMessage(ThreadId.make(thread), MessageId.make(id), at, {
+            role: "user",
+            createdBy: "agent",
+            text,
+            createdAt: at,
+          }),
+        ),
+      );
 
     // A held message starts nothing until the user sends it.
     yield* addThread("lead", null, [{}, { status: "queued", queueHeld: true }]);
@@ -126,7 +106,14 @@ it.effect("tells what each linked thread was asked to do, how it stands and whic
       [{ status: "running" }, { status: "cancelled", startedAt: null, completedAt: now }],
       { modelSelection: { instanceId: TEST_PROVIDER_INSTANCE_ID, model: "picked-for-later" } },
     );
-    yield* addThread("reviewer", "subagent", [{ status: "running" }]);
+    // A follow-up on another model names that model from the moment it starts.
+    yield* addThread("reviewer", "subagent", [
+      {},
+      {
+        status: "starting",
+        modelSelection: { instanceId: TEST_PROVIDER_INSTANCE_ID, model: "switched-to" },
+      },
+    ]);
     yield* addThread("tester", "subagent", [{ status: "failed" }], { archivedAt: now });
     yield* addThread("fork", "fork", [{ status: "interrupted" }]);
     yield* addThread("native", "subagent", [], { creationSource: "provider" });
@@ -137,9 +124,12 @@ it.effect("tells what each linked thread was asked to do, how it stands and whic
       ),
     );
     yield* addThread("elsewhere", null, [], { issues: [{ ...link, scope: "/work/other" }] });
-    yield* delegate("worker", "implementation", "Do it");
-    yield* delegate("reviewer", "review", "Compare worker with fork");
-    yield* delegate("tester", "test", "Test it");
+    yield* say("worker", "1", taskPrompt({ role: "implementation", task: "Do it" }));
+    yield* say("reviewer", "2", taskPrompt({ role: "review", task: "Compare worker with fork" }));
+    yield* say("tester", "3", taskPrompt({ role: "test", task: "Test it" }));
+    // Only the first message says what a thread was made for.
+    const later = DateTime.add(now, { minutes: 1 });
+    yield* say("worker", "0", taskPrompt({ role: "review", task: "Now review" }), later);
 
     const issue = { scope: "/work/app", key: "app-k3x9mq" };
     const threads = yield* linkedTo(issue);
@@ -156,8 +146,10 @@ it.effect("tells what each linked thread was asked to do, how it stands and whic
       linkedAt: link.linkedAt,
     });
 
+    expect(threads.find(({ id }) => id === "reviewer")?.model).toBe("switched-to");
+
     const sql = yield* SqlClient.SqlClient;
-    yield* sql`DROP TABLE orchestration_v2_projection_subagents`;
+    yield* sql`DROP TABLE orchestration_v2_projection_messages`;
     expect(yield* linkedTo(issue)).toEqual([]);
   }).pipe(Effect.provide(layerTest)),
 );
