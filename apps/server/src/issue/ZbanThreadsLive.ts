@@ -12,6 +12,7 @@ import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { threadIssueKeysEqual } from "@t3tools/contracts/issue";
 import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import * as ZbanThreads from "@t3tools/issue-tracker-zban/server/ZbanThreads";
+import { parseIssueToolCall } from "@t3tools/issue-tracker-zban/server/issueChanges";
 import { ZBAN_KIND } from "@t3tools/issue-tracker-zban/shared/zban";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
@@ -39,6 +40,29 @@ const decodeLinkedWorktrees = Schema.decodeUnknownEffect(
     }),
   ),
 );
+
+const decodeIssueToolRows = Schema.decodeUnknownEffect(
+  Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      threadId: ThreadId,
+      ordinal: Schema.Number,
+      status: Schema.String,
+      updatedAt: Schema.String,
+      runModel: Schema.NullOr(Schema.String),
+      toolName: Schema.NullOr(Schema.String),
+      toolSourceKey: Schema.NullOr(Schema.String),
+      completedAt: Schema.NullOr(Schema.String),
+      inputJson: Schema.Unknown,
+      outputJson: Schema.Unknown,
+    }),
+  ),
+);
+
+function toJsonText(value: unknown): string | null {
+  if (typeof value === "string") return value;
+  return value == null ? null : JSON.stringify(value);
+}
 
 /** `taskPrompt` opens a child's first message with its role, on this server or another one. */
 const ROLE_LINE = /^Act as the (\w+) sub-agent for this task\./;
@@ -198,7 +222,65 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  return ZbanThreads.ZbanThreads.of({ linkedTo, linkedWorktrees });
+  const issueCalls = Effect.fn("ZbanThreadsLive.issueCalls")(
+    function* (input: { readonly threadIds: ReadonlyArray<ThreadId>; readonly key: string }) {
+      if (input.threadIds.length === 0) return [];
+      // SQLite prefilters completed create/update calls before parseIssueToolCall checks provider/key.
+      const rows = yield* sql`
+        SELECT
+          i.turn_item_id AS id,
+          i.thread_id AS threadId,
+          i.ordinal AS ordinal,
+          i.status AS status,
+          i.updated_at AS updatedAt,
+          json_extract(r.payload_json, '$.modelSelection.model') AS runModel,
+          json_extract(i.payload_json, '$.toolName') AS toolName,
+          json_extract(i.payload_json, '$.toolSource.key') AS toolSourceKey,
+          json_extract(i.payload_json, '$.completedAt') AS completedAt,
+          json_extract(i.payload_json, '$.input') AS inputJson,
+          json_extract(i.payload_json, '$.output') AS outputJson
+        FROM orchestration_v2_projection_turn_items AS i
+        LEFT JOIN orchestration_v2_projection_runs AS r ON r.run_id = i.run_id
+        WHERE ${sql.in("i.thread_id", input.threadIds)}
+          AND i.type = 'dynamic_tool'
+          AND i.status = 'completed'
+          AND json_valid(i.payload_json)
+          AND (
+            lower(json_extract(i.payload_json, '$.toolName')) LIKE '%create_issue'
+            OR lower(json_extract(i.payload_json, '$.toolName')) LIKE '%update_issue'
+          )
+      `.pipe(NodeSqliteClient.readOnly, Effect.flatMap(decodeIssueToolRows));
+      const calls = rows.flatMap((row) => {
+        const call = parseIssueToolCall(
+          {
+            ...row,
+            inputJson: toJsonText(row.inputJson),
+            outputJson: toJsonText(row.outputJson),
+          },
+          input.key,
+        );
+        return call === null ? [] : [{ call, ordinal: row.ordinal }];
+      });
+      // SQLite walks the thread-type index best without ORDER BY, so sort by time here.
+      calls.sort(
+        (a, b) =>
+          Date.parse(a.call.at) - Date.parse(b.call.at) ||
+          a.ordinal - b.ordinal ||
+          a.call.id.localeCompare(b.call.id),
+      );
+      return calls.map(({ call }) => call);
+    },
+    // An interrupted read must stay one, or the server would cache the issue without its calls.
+    Effect.catchCause((cause) =>
+      Cause.hasInterrupts(cause)
+        ? Effect.interrupt
+        : Effect.logWarning("Could not read the stored tool calls of a zban issue.", cause).pipe(
+            Effect.as<ReadonlyArray<ZbanThreads.IssueToolCall>>([]),
+          ),
+    ),
+  );
+
+  return ZbanThreads.ZbanThreads.of({ linkedTo, linkedWorktrees, issueCalls });
 });
 
 export const layer = Layer.effect(ZbanThreads.ZbanThreads, make).pipe(

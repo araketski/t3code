@@ -15,6 +15,42 @@ export interface LinkedThread {
   readonly worktreePath: string | null;
 }
 
+/** Structured mutation fields captured from a completed zban MCP `create_issue` or `update_issue` call. */
+export interface IssueToolChanges {
+  readonly title: string | null;
+  readonly status: string | null;
+  readonly type: string | null;
+  readonly priority: string | null;
+  readonly parent: string | null;
+  readonly noParent: boolean;
+  readonly discoveredFrom: string | null;
+  readonly noDiscoveredFrom: boolean;
+  readonly addBlockedBy: ReadonlyArray<string>;
+  readonly removeBlockedBy: ReadonlyArray<string>;
+  readonly addRelated: ReadonlyArray<string>;
+  readonly removeRelated: ReadonlyArray<string>;
+  readonly addTag: ReadonlyArray<string>;
+  readonly removeTag: ReadonlyArray<string>;
+  readonly append: string | null;
+  readonly body: string | null;
+  readonly replaceOld: ReadonlyArray<string>;
+  readonly replaceNew: ReadonlyArray<string>;
+  readonly handoff: string | null;
+  readonly noHandoff: boolean;
+}
+
+/** A completed zban MCP mutation call stored on one of an issue's linked threads. */
+export interface IssueToolCall {
+  readonly id: string;
+  readonly threadId: ThreadId;
+  readonly model: string | null;
+  readonly at: string;
+  readonly action: "create" | "update";
+  readonly changes: IssueToolChanges;
+  /** `closed_at` returned by zban when the call closed the issue, or null. */
+  readonly outputClosedAt: string | null;
+}
+
 /** The threads that issues are linked to. The server reads them from its own database. */
 export class ZbanThreads extends Context.Service<
   ZbanThreads,
@@ -33,5 +69,13 @@ export class ZbanThreads extends Context.Service<
       readonly scope: string;
       readonly keys?: ReadonlyArray<string>;
     }) => Effect.Effect<ReadonlyMap<string, ReadonlyArray<string>>>;
+    /**
+     * Completed zban MCP `create_issue` and `update_issue` calls targeting `key` made inside
+     * `threadIds`, oldest first. Empty if they cannot be read.
+     */
+    readonly issueCalls: (input: {
+      readonly threadIds: ReadonlyArray<ThreadId>;
+      readonly key: string;
+    }) => Effect.Effect<ReadonlyArray<IssueToolCall>>;
   }
 >()("@t3tools/issue-tracker-zban/server/ZbanThreads") {}

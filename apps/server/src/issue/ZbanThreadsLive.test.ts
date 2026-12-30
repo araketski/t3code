@@ -4,11 +4,19 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
-import { MessageId, NodeId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  MessageId,
+  NodeId,
+  ProjectId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
 import { IssueTrackerKind, type ThreadIssueLink } from "@t3tools/contracts/issue";
 import type {
   OrchestrationV2AppThread,
   OrchestrationV2Run,
+  OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import * as ZbanThreads from "@t3tools/issue-tracker-zban/server/ZbanThreads";
 import { ZBAN_KIND } from "@t3tools/issue-tracker-zban/shared/zban";
@@ -18,11 +26,13 @@ import {
   makeNode,
   makeRun,
   makeThread,
+  makeTurnItem,
   messageUpdatedEvent,
   nodeUpdatedEvent,
   runEvent,
   TEST_PROVIDER_INSTANCE_ID,
   threadCreatedEvent,
+  turnItemUpdatedEvent,
 } from "../../testkit/PersistenceFixtures.ts";
 import { taskPrompt } from "../mcp/delegatedTaskModes.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -246,4 +256,213 @@ it.effect("lists distinct linked thread worktree paths by lowercase issue key", 
     expect((yield* linkedWorktrees({ scope: "/work/app", keys: ["app-k3x9mq"] })).size).toBe(0);
     expect((yield* linkedWorktrees({ scope: "/work/app", keys: [] })).size).toBe(0);
   }).pipe(Effect.provide(layerTest)),
+);
+
+// @mara verifies REQ-ZBAN-ACTIVITY
+it.effect(
+  "reads stored zban issue calls oldest first and ignores other issues and failed calls",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const { issueCalls } = yield* ZbanThreads.ZbanThreads;
+      const now = DateTime.makeUnsafe("2026-12-01T00:00:00.000Z");
+      const at = (time: string) => DateTime.makeUnsafe(time);
+      const addThread = (name: string, runs: ReadonlyArray<Partial<OrchestrationV2Run>>) =>
+        Effect.gen(function* () {
+          const id = ThreadId.make(name);
+          yield* store.apply(threadCreatedEvent(`event:${name}`, makeThread(id, now)));
+          for (const [index, run] of runs.entries()) {
+            yield* store.apply(
+              runEvent(
+                `event:${name}:run:${index}`,
+                "run.created",
+                makeRun(id, RunId.make(`${name}:${index}`), now, { ordinal: index + 1, ...run }),
+              ),
+            );
+          }
+          return id;
+        });
+      const record = (
+        threadId: ThreadId,
+        runId: RunId,
+        itemId: string,
+        fields: {
+          readonly toolName: string;
+          readonly toolSource?: OrchestrationV2TurnItem["toolSource"];
+          readonly input: unknown;
+          readonly output?: unknown;
+          readonly status?: "completed" | "failed";
+          readonly completedAt: DateTime.Utc;
+          readonly ordinal: number;
+        },
+      ) =>
+        store.apply(
+          turnItemUpdatedEvent(
+            `event:item:${itemId}`,
+            makeTurnItem(threadId, TurnItemId.make(itemId), now, {
+              type: "dynamic_tool",
+              runId,
+              toolName: fields.toolName,
+              ...(fields.toolSource === undefined ? {} : { toolSource: fields.toolSource }),
+              input: fields.input,
+              output: fields.output,
+              status: fields.status ?? "completed",
+              completedAt: fields.completedAt,
+              updatedAt: fields.completedAt,
+              ordinal: fields.ordinal,
+            }),
+          ),
+        );
+
+      const lead = yield* addThread("lead", [
+        { modelSelection: { instanceId: TEST_PROVIDER_INSTANCE_ID, model: "claude-opus-5-6" } },
+        { modelSelection: { instanceId: TEST_PROVIDER_INSTANCE_ID, model: "gpt-6.3-astra" } },
+      ]);
+      const worker = yield* addThread("worker", [
+        { modelSelection: { instanceId: TEST_PROVIDER_INSTANCE_ID, model: "gemini-4-neon" } },
+      ]);
+      const elsewhere = yield* addThread("elsewhere", [
+        { modelSelection: { instanceId: TEST_PROVIDER_INSTANCE_ID, model: "claude-opus-5-6" } },
+      ]);
+
+      yield* record(lead, RunId.make("lead:0"), "create-call", {
+        toolName: "mcp__zban__create_issue",
+        toolSource: { key: "mcp:zban", name: "zban", kind: "integration" },
+        input: { title: "An issue", type: "feature", body: "First body" },
+        output: {
+          structuredContent: { id: "app-k3x9mq", title: "An issue" },
+          content: "Created app-k3x9mq",
+        },
+        completedAt: at("2026-12-01T00:01:00.000Z"),
+        ordinal: 1,
+      });
+      yield* record(lead, RunId.make("lead:1"), "update-call", {
+        toolName: "zban.update_issue",
+        input: {
+          id: "app-k3x9mq",
+          status: "in-progress",
+          replace_old: ["- [ ] Ship it"],
+          replace_new: ["- [x] Ship it"],
+        },
+        output: { id: "app-k3x9mq" },
+        completedAt: at("2026-12-01T00:02:00.000Z"),
+        ordinal: 2,
+      });
+      yield* record(worker, RunId.make("worker:0"), "opencode-call", {
+        toolName: "t3u-1a2b3c4d-zban_update_issue",
+        input: { id: "app-k3x9mq", priority: "high" },
+        output: { id: "app-k3x9mq" },
+        completedAt: at("2026-12-01T00:03:30.000Z"),
+        ordinal: 1,
+      });
+      yield* record(worker, RunId.make("worker:0"), "opencode-linear-call", {
+        toolName: "t3u-1a2b3c4d-linear_update_issue",
+        input: { id: "app-k3x9mq", priority: "low" },
+        output: { id: "app-k3x9mq" },
+        completedAt: at("2026-12-01T00:03:45.000Z"),
+        ordinal: 2,
+      });
+      yield* record(worker, RunId.make("worker:0"), "close-call", {
+        toolName: "zban.update_issue",
+        input: { id: "app-k3x9mq", status: "done" },
+        output: '{"id":"app-k3x9mq","closed_at":"2026-12-01T00:05:00Z"}',
+        completedAt: at("2026-12-01T00:05:00.000Z"),
+        ordinal: 3,
+      });
+
+      yield* record(lead, RunId.make("lead:0"), "failed-call", {
+        toolName: "mcp__zban__update_issue",
+        toolSource: { key: "mcp:zban", name: "zban", kind: "integration" },
+        input: { id: "app-k3x9mq", status: "done" },
+        output: "Error: not allowed",
+        status: "failed",
+        completedAt: at("2026-12-01T00:03:00.000Z"),
+        ordinal: 3,
+      });
+      yield* record(lead, RunId.make("lead:1"), "linear-call", {
+        toolName: "linear.update_issue",
+        input: { id: "app-k3x9mq", status: "done" },
+        output: { id: "app-k3x9mq" },
+        completedAt: at("2026-12-01T00:03:00.000Z"),
+        ordinal: 4,
+      });
+      yield* record(lead, RunId.make("lead:1"), "other-issue-call", {
+        toolName: "zban.update_issue",
+        input: { id: "app-other1", body: "Follows app-k3x9mq", add_blocked_by: ["app-k3x9mq"] },
+        output: { id: "app-other1" },
+        completedAt: at("2026-12-01T00:04:00.000Z"),
+        ordinal: 5,
+      });
+      yield* record(elsewhere, RunId.make("elsewhere:0"), "unlinked-thread-call", {
+        toolName: "mcp__zban__create_issue",
+        toolSource: { key: "mcp:zban", name: "zban", kind: "integration" },
+        input: { title: "An issue" },
+        output: { structuredContent: { id: "app-k3x9mq" } },
+        completedAt: at("2026-12-01T00:04:00.000Z"),
+        ordinal: 1,
+      });
+
+      const calls = yield* issueCalls({ threadIds: [lead, worker], key: "app-k3x9mq" });
+      expect(
+        calls.map(({ id, threadId, model, action, at: callAt, outputClosedAt }) => ({
+          id,
+          threadId,
+          model,
+          action,
+          at: callAt,
+          outputClosedAt,
+        })),
+      ).toEqual([
+        {
+          id: "create-call",
+          threadId: lead,
+          model: "claude-opus-5-6",
+          action: "create",
+          at: "2026-12-01T00:01:00.000Z",
+          outputClosedAt: null,
+        },
+        {
+          id: "update-call",
+          threadId: lead,
+          model: "gpt-6.3-astra",
+          action: "update",
+          at: "2026-12-01T00:02:00.000Z",
+          outputClosedAt: null,
+        },
+        {
+          id: "opencode-call",
+          threadId: worker,
+          model: "gemini-4-neon",
+          action: "update",
+          at: "2026-12-01T00:03:30.000Z",
+          outputClosedAt: null,
+        },
+        {
+          id: "close-call",
+          threadId: worker,
+          model: "gemini-4-neon",
+          action: "update",
+          at: "2026-12-01T00:05:00.000Z",
+          outputClosedAt: "2026-12-01T00:05:00Z",
+        },
+      ]);
+      expect(calls[0]?.changes).toMatchObject({
+        title: "An issue",
+        type: "feature",
+        body: "First body",
+      });
+      expect(calls[1]?.changes).toMatchObject({
+        status: "in-progress",
+        replaceOld: ["- [ ] Ship it"],
+        replaceNew: ["- [x] Ship it"],
+      });
+      expect(calls[2]?.changes.priority).toBe("high");
+      expect(calls[3]?.changes.status).toBe("done");
+
+      expect(yield* issueCalls({ threadIds: [], key: "app-k3x9mq" })).toEqual([]);
+
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`DROP TABLE orchestration_v2_projection_turn_items`;
+      expect(yield* issueCalls({ threadIds: [lead, worker], key: "app-k3x9mq" })).toEqual([]);
+    }).pipe(Effect.provide(layerTest)),
 );

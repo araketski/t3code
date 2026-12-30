@@ -109,6 +109,7 @@ it.effect("reads the issues of T3 project folders, and of no other folder on the
               : [],
           ),
         linkedWorktrees: () => Effect.succeed(new Map<string, ReadonlyArray<string>>()),
+        issueCalls: () => Effect.succeed([]),
       }),
     );
     const at = (scope: string) => ({ cwd: scope, host: "zban", scope });

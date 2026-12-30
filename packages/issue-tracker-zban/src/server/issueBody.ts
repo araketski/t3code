@@ -70,7 +70,7 @@ function taskProgress(checklist: LinkedIssueMeta["checklist"]): string {
     : `${checklist.checked} of ${checklist.total} tasks`;
 }
 
-function escapeMarkdownTitle(text: string): string {
+export function escapeMarkdownTitle(text: string): string {
   return text
     .replace(/\s+/g, " ")
     .trim()

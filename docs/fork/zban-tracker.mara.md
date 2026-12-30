@@ -34,11 +34,19 @@ In a chat message, a key in backticks opens the issue panel if the thread's proj
 | Status         | Accepted                                               |
 | Contributes to | [GOAL-1](decisions.mara.md#01MB1PGJSR2TDFYMB9ZQZM1D0J) |
 
-Activity holds one entry for each thread the issue is linked to, oldest link first, with a link that opens the thread, the model that ran last, or the chosen one before any run, and the time of the link. A thread that a lead delegated with a role says what it does or did, such as "Working on it in" or "Reviewed in", and says so if its latest run failed or was stopped. "Reviewed" means that the review ended, not that it approved. Any other thread says "Linked from". A closed issue also has an entry for the closing, at its time.
+Activity holds entries for the threads linked to the issue and for the recorded zban MCP `create_issue` and `update_issue` calls those threads made for the issue, oldest first.
+
+Each recorded call gives at most one entry attributed to the model of the run that made the call (or the thread's model if unavailable), with a clickable link to the thread. Activity reports issue creation, status changes, ticked and unticked tasks (with task names), appended sections (with the section heading when present and folded text), title renames, link additions and removals, description edits (folded before and after) and rewrites (folded text), handoff notes (folded text), and priority, tag, and type changes. Failed calls and bookkeeping-only calls (such as removing a handoff note alone) produce no entry. A call matches an issue only by its own `input.id` (for `update_issue`) or created `output` `id` (for `create_issue`), never by a mention elsewhere in the call. Recorded calls are history only and never change fields outside Activity.
+
+A linked thread that a lead delegated with a role keeps its role entry ("Working on it in", "Reviewed in", or its failure/stop state), where "Reviewed" means that the review ended, not that it approved. Any other linked thread shows "Linked from" unless that thread already has a recorded change or closing entry in Activity.
+
+A closed issue has one "Closed" entry at the closing time from the issue file. When a recorded call closed the issue, that single "Closed" entry names the call's thread and model, and the call's own entry leaves the closing out (or is omitted when closing was its only change). An earlier closing that was undone stays an ordinary status change.
+
+Limits: edits made through the `zban` shell command, by hand, on another machine, or in threads not linked to the issue are absent; an entry can describe a change absent from the current copy (such as from an abandoned worktree); a link change appears only in the Activity of the issue modified by the call.
 
 Assignees names the models of the linked implementation threads that run now, or else those of linked threads without a role that run now. It names no reviewer, tester or researcher, and nobody once the project folder copy is closed and the current copy is closed. A worktree copy marked done before merge still names running threads until the project folder copy is closed.
 
-T3 Code writes none of this to the issue. If it cannot read the threads, the issue opens without them. The entries are as fresh as the panel, which does not follow a running thread live.
+T3 Code writes none of this to the issue. If it cannot read the threads or their stored calls, the issue opens without them. The entries are as fresh as the panel, which does not follow a running thread live.
 
 ---
 

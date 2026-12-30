@@ -198,6 +198,7 @@ const makeTestProjects = (repoRoot: string, subpath = "") => {
 const makeTestThreads = (
   scopeRoot: string,
   links: ReadonlyMap<string, ReadonlyArray<TestLink>>,
+  callsByKey: ReadonlyMap<string, ReadonlyArray<ZbanThreads.IssueToolCall>> = new Map(),
 ) => ({
   linkedTo: ({ scope, key }: { readonly scope: string; readonly key: string }) =>
     Effect.succeed(
@@ -236,17 +237,30 @@ const makeTestThreads = (
     }
     return Effect.succeed(new Map([...grouped].map(([key, paths]) => [key, [...paths]])));
   },
+  issueCalls: ({
+    threadIds,
+    key,
+  }: {
+    readonly threadIds: ReadonlyArray<ThreadId>;
+    readonly key: string;
+  }) => {
+    const allowed = new Set(threadIds);
+    return Effect.succeed(
+      (callsByKey.get(key.toLowerCase()) ?? []).filter((entry) => allowed.has(entry.threadId)),
+    );
+  },
 });
 
 export const makeTestTracker = (
   repo: string,
   links: ReadonlyMap<string, ReadonlyArray<TestLink>>,
   subpath = "",
+  callsByKey: ReadonlyMap<string, ReadonlyArray<ZbanThreads.IssueToolCall>> = new Map(),
 ) => {
   const scope = subpath === "" ? repo : `${repo}/${subpath}`;
   return ZbanIssueTracker.make.pipe(
     Effect.provideService(ZbanProjects.ZbanProjects, makeTestProjects(repo, subpath)),
-    Effect.provideService(ZbanThreads.ZbanThreads, makeTestThreads(scope, links)),
+    Effect.provideService(ZbanThreads.ZbanThreads, makeTestThreads(scope, links, callsByKey)),
   );
 };
 
