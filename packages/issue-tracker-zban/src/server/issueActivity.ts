@@ -1,12 +1,15 @@
 /**
- * Who works on an issue, told by the threads it is linked to. zban names no people and keeps no
- * history, so an agent stands in for the assignee and each linked thread for a remark.
+ * Who works on an issue, told by the threads it is linked to and the recorded calls they made.
+ * zban names no people and keeps no history, so an agent stands in for the assignee, each linked
+ * thread for a remark, and each recorded MCP call for the change it made.
  */
 import type { IssueActor, IssueComment, IssueState } from "@t3tools/contracts/issue";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 
-import type { LinkedThread } from "./ZbanThreads.ts";
+import { isClosingStatus, summarizeIssueCall } from "./issueChanges.ts";
+import type { IssueToolCall, LinkedThread } from "./ZbanThreads.ts";
 
 /** A role's words while its run is active, once it ended, and as the name of what was cut short. */
 const ROLES: ReadonlyMap<string | null, readonly [active: string, ended: string, noun: string]> =
@@ -28,6 +31,12 @@ function remark({ role, run }: LinkedThread): string {
 
 const agent = (name: string): IssueActor => ({ login: name, name: null, avatarUrl: null });
 
+interface Entry {
+  readonly comment: IssueComment;
+  readonly sortAt: number;
+  readonly order: number;
+}
+
 // @mara implements REQ-ZBAN-ACTIVITY
 export function issueActivity(
   issue: {
@@ -36,38 +45,119 @@ export function issueActivity(
     readonly projectFolderClosed: boolean;
   },
   threads: ReadonlyArray<LinkedThread>,
+  calls: ReadonlyArray<IssueToolCall>,
+  scope: string,
 ): {
   readonly assignees: ReadonlyArray<IssueActor>;
   readonly comments: ReadonlyArray<IssueComment>;
 } {
   const closed = issue.state.category === "closed";
+  const closedAtMs = issue.closedAt === null ? Number.NaN : Date.parse(issue.closedAt);
   const running =
     closed && issue.projectFolderClosed ? [] : threads.filter(({ run }) => run === "active");
   const workers = running.filter(({ role }) => role === "implementation");
   const holders =
     workers.length > 0 ? workers : running.filter(({ role }) => ROLES.get(role) === undefined);
-  return {
-    assignees: [...new Set(holders.map(({ model }) => formatModelSlugName(model)))].map(agent),
-    comments: [
-      ...threads.map((thread) => ({
+  const assignees = [...new Set(holders.map(({ model }) => formatModelSlugName(model)))].map(agent);
+
+  let closingCall: IssueToolCall | null = null;
+  if (closed && issue.closedAt !== null) {
+    const findLastClosing = (matches: (call: IssueToolCall) => boolean): IssueToolCall | null =>
+      calls.toReversed().find(matches) ?? null;
+    closingCall = findLastClosing(
+      (call) =>
+        isClosingStatus(call.changes.status) &&
+        call.outputClosedAt !== null &&
+        Date.parse(call.outputClosedAt) === closedAtMs,
+    );
+    if (closingCall === null) {
+      closingCall = findLastClosing(
+        (call) =>
+          isClosingStatus(call.changes.status) &&
+          call.outputClosedAt === null &&
+          Number.isFinite(closedAtMs) &&
+          Math.abs(Date.parse(call.at) - closedAtMs) <= 10_000,
+      );
+    }
+  }
+
+  const threadById = new Map(threads.map((thread) => [thread.id, thread]));
+  const threadsWithActivity = new Set<ThreadId>();
+  const authorForCall = (call: IssueToolCall): IssueActor => {
+    const rawModel = call.model ?? threadById.get(call.threadId)?.model;
+    return agent(rawModel === undefined ? "zban" : formatModelSlugName(rawModel));
+  };
+  const entries: Entry[] = [];
+
+  for (const call of calls) {
+    const isClosing = closingCall !== null && call.id === closingCall.id;
+    const body = summarizeIssueCall(call, { scope, omitClosingStatus: isClosing });
+    if (body === null) continue;
+    threadsWithActivity.add(call.threadId);
+    entries.push({
+      comment: {
+        id: `call:${call.id}`,
+        author: authorForCall(call),
+        body,
+        createdAt: call.at,
+        url: null,
+      },
+      sortAt: Date.parse(call.at),
+      order: 0,
+    });
+  }
+
+  if (closed && issue.closedAt !== null) {
+    if (closingCall !== null) {
+      threadsWithActivity.add(closingCall.threadId);
+      entries.push({
+        comment: {
+          id: "closed",
+          author: authorForCall(closingCall),
+          body: `Closed in ${formatThreadLink({ environmentId: null, threadId: closingCall.threadId })}`,
+          createdAt: issue.closedAt,
+          url: null,
+        },
+        // zban stores closed_at in whole seconds while call.at keeps milliseconds.
+        sortAt: Math.max(closedAtMs, Date.parse(closingCall.at)),
+        order: 1,
+      });
+    } else {
+      entries.push({
+        comment: {
+          id: "closed",
+          author: agent("zban"),
+          body: "Closed",
+          createdAt: issue.closedAt,
+          url: null,
+        },
+        sortAt: closedAtMs,
+        order: 1,
+      });
+    }
+  }
+
+  for (const thread of threads) {
+    const prefix = remark(thread);
+    if (prefix === "Linked from" && threadsWithActivity.has(thread.id)) continue;
+    entries.push({
+      comment: {
         id: thread.id,
         author: agent(formatModelSlugName(thread.model)),
         // Without a label, clients show the thread's current title.
-        body: `${remark(thread)} ${formatThreadLink({ environmentId: null, threadId: thread.id })}`,
+        body: `${prefix} ${formatThreadLink({ environmentId: null, threadId: thread.id })}`,
         createdAt: thread.linkedAt,
         url: null,
-      })),
-      ...(!closed || issue.closedAt === null
-        ? []
-        : [
-            {
-              id: "closed",
-              author: agent("zban"),
-              body: "Closed",
-              createdAt: issue.closedAt,
-              url: null,
-            },
-          ]),
-    ].toSorted((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)),
+      },
+      sortAt: Date.parse(thread.linkedAt),
+      order: 0,
+    });
+  }
+
+  return {
+    assignees,
+    comments: entries
+      .toSorted((a, b) => a.sortAt - b.sortAt || a.order - b.order)
+      .map(({ comment }) => comment),
   };
 }
