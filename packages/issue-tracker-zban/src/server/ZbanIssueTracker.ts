@@ -46,6 +46,7 @@ import {
   warningIssueKeys,
 } from "./copyChoice.ts";
 import { issueActivity } from "./issueActivity.ts";
+import { collectIssueRelations, formatIssueBody, referencedIssueKeys } from "./issueBody.ts";
 import * as ZbanProjects from "./ZbanProjects.ts";
 import * as ZbanThreads from "./ZbanThreads.ts";
 
@@ -65,7 +66,7 @@ const CAPABILITIES: IssueCapabilities = {
   create: false,
   edit: false,
   comment: false,
-  labels: false,
+  labels: true,
   assignees: false,
   reactions: false,
   templates: false,
@@ -174,6 +175,13 @@ function toTrackerError(operation: string, cause: unknown): IssueTrackerError {
 const positionOf = (issue: TrackerIssueSummary) => `${issue.createdAt} ${issue.displayKey}`;
 
 const EMPTY_HISTORY: ReadonlySet<string> = new Set();
+
+const EMPTY_REVERSE_LINKS = {
+  children: [],
+  blocks: [],
+  related_from: [],
+  discovered: [],
+} as const;
 
 // @mara implements REQ-ZBAN-ISSUES
 // @mara implements ADR-5
@@ -542,12 +550,11 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  const summariesOf = Effect.fn("ZbanIssueTracker.summariesOf")(function* (
+  const readRawSummaries = Effect.fn("ZbanIssueTracker.readRawSummaries")(function* (
     operation: string,
     scope: string,
     named: ReadonlyArray<string>,
   ) {
-    yield* requireScope(operation, scope);
     const keys = [...new Set(named.map((key) => key.toLowerCase()).filter(isIssueKey))];
     if (keys.length === 0) return [];
     const linked = yield* threads.linkedWorktrees({ scope, keys });
@@ -563,7 +570,78 @@ export const make = Effect.gen(function* () {
       ([folder, held]) => readFolderSummaries(operation, scope, folder, held, chosen),
       { concurrency: 4 },
     );
-    return found.flat().map((issue) => toSummary(scope, issue));
+    return found.flat();
+  });
+
+  const listResolvedIssues = Effect.fn("ZbanIssueTracker.listResolvedIssues")(function* (
+    operation: string,
+    scope: string,
+    status: ReadonlyArray<IssueStatus>,
+    search: string | undefined,
+  ) {
+    const query: ZbanCall<Awaited<ReturnType<typeof listIssues>>> = (at) =>
+      listIssues({ ...at, status, search });
+    const matching = yield* run(operation, scope, query);
+    const linkedMap = yield* threads.linkedWorktrees({ scope });
+    const linkedKeys = [...linkedMap.keys()].filter(isIssueKey);
+    const chosenLinked: ReadonlyMap<string, ChosenFolder> =
+      linkedKeys.length === 0 ? new Map() : yield* chooseFolders(scope, linkedKeys, linkedMap);
+    const overridesByFolder = new Map<string, string[]>();
+    for (const [linkedKey, choice] of chosenLinked) {
+      if (choice.folder === scope) continue;
+      const held = overridesByFolder.get(choice.folder);
+      if (held === undefined) overridesByFolder.set(choice.folder, [linkedKey]);
+      else held.push(linkedKey);
+    }
+    const overlays = yield* Effect.forEach(
+      overridesByFolder,
+      ([folder, held]) =>
+        run(operation, folder, query).pipe(
+          Effect.flatMap((page) =>
+            Effect.gen(function* () {
+              const heldSet = new Set(held);
+              const warned = warningIssueKeys(page.warnings);
+              const issues = page.issues.filter((issue) => {
+                const id = issue.id.toLowerCase();
+                return heldSet.has(id) && !warned.has(id);
+              });
+              const returned = new Set(issues.map((issue) => issue.id.toLowerCase()));
+              const succeeded = yield* Effect.filter(
+                held,
+                (id) => {
+                  if (warned.has(id)) return Effect.succeed(false);
+                  if (returned.has(id)) return Effect.succeed(true);
+                  return Effect.zipWith(
+                    fileExists(path.join(folder, ".zban", `${id}.md`)),
+                    fileExists(path.join(folder, ".zban", "archive", `${id}.md`)),
+                    (active, archived) => active || archived,
+                  );
+                },
+                { concurrency: 8 },
+              );
+              return { succeeded, issues };
+            }),
+          ),
+          Effect.orElseSucceed(() => null),
+        ),
+      { concurrency: 4 },
+    );
+    const succeededOverrides = new Set<string>();
+    for (const overlay of overlays) {
+      if (overlay === null) continue;
+      for (const heldKey of overlay.succeeded) succeededOverrides.add(heldKey);
+    }
+    const issues = new Map<string, IssueSummary>();
+    for (const issue of matching.issues) {
+      if (!succeededOverrides.has(issue.id.toLowerCase())) {
+        issues.set(issue.id.toLowerCase(), issue);
+      }
+    }
+    for (const overlay of overlays) {
+      if (overlay === null) continue;
+      for (const issue of overlay.issues) issues.set(issue.id.toLowerCase(), issue);
+    }
+    return { issues, chosenLinked };
   });
 
   const api: StandaloneIssueTrackerApi = {
@@ -592,102 +670,45 @@ export const make = Effect.gen(function* () {
         return { items: [], nextCursor: null };
       yield* requireScope("listIssues", input.scope);
       const wanted = input.labels ?? [];
-      const labelled = (issue: TrackerIssueSummary) =>
-        wanted.every((name) => issue.labels.some((label) => label.name === name));
+      const labelled = (issue: IssueSummary) => {
+        const names = toLabels(issue).map((label) => label.name);
+        return wanted.every((name) => names.includes(name));
+      };
 
       const status = STATUSES[input.state];
       const search = input.query?.trim();
       const key = search?.toLowerCase();
-      const query: ZbanCall<Awaited<ReturnType<typeof listIssues>>> = (at) =>
-        listIssues({ ...at, status, search: search || undefined });
-
-      const matching = yield* run("listIssues", input.scope, query);
-      const linkedMap = yield* threads.linkedWorktrees({ scope: input.scope });
-      const linkedKeys = [...linkedMap.keys()].filter(isIssueKey);
-      const chosenLinked: ReadonlyMap<string, ChosenFolder> =
-        linkedKeys.length === 0
-          ? new Map()
-          : yield* chooseFolders(input.scope, linkedKeys, linkedMap);
-      const overridesByFolder = new Map<string, string[]>();
-      for (const [linkedKey, choice] of chosenLinked) {
-        if (choice.folder === input.scope) continue;
-        const held = overridesByFolder.get(choice.folder);
-        if (held === undefined) overridesByFolder.set(choice.folder, [linkedKey]);
-        else held.push(linkedKey);
-      }
-      const overlays = yield* Effect.forEach(
-        overridesByFolder,
-        ([folder, held]) =>
-          run("listIssues", folder, query).pipe(
-            Effect.flatMap((page) =>
-              Effect.gen(function* () {
-                const heldSet = new Set(held);
-                const warned = warningIssueKeys(page.warnings);
-                const summaries = page.issues
-                  .filter((issue) => {
-                    const id = issue.id.toLowerCase();
-                    return heldSet.has(id) && !warned.has(id);
-                  })
-                  .map((issue) => toSummary(input.scope, issue));
-                const returned = new Set(summaries.map((issue) => issue.displayKey.toLowerCase()));
-                const succeeded = yield* Effect.filter(
-                  held,
-                  (id) => {
-                    if (warned.has(id)) return Effect.succeed(false);
-                    if (returned.has(id)) return Effect.succeed(true);
-                    return Effect.zipWith(
-                      fileExists(path.join(folder, ".zban", `${id}.md`)),
-                      fileExists(path.join(folder, ".zban", "archive", `${id}.md`)),
-                      (active, archived) => active || archived,
-                    );
-                  },
-                  { concurrency: 8 },
-                );
-                return { succeeded, summaries };
-              }),
-            ),
-            Effect.orElseSucceed(() => null),
-          ),
-        { concurrency: 4 },
+      const { issues: found, chosenLinked } = yield* listResolvedIssues(
+        "listIssues",
+        input.scope,
+        status,
+        search || undefined,
       );
-      const succeededOverrides = new Set<string>();
-      for (const overlay of overlays) {
-        if (overlay === null) continue;
-        for (const heldKey of overlay.succeeded) succeededOverrides.add(heldKey);
-      }
-      const found = new Map<string, TrackerIssueSummary>();
-      for (const issue of matching.issues) {
-        if (succeededOverrides.has(issue.id.toLowerCase())) continue;
-        const summary = toSummary(input.scope, issue);
-        found.set(summary.key, summary);
-      }
-      for (const overlay of overlays) {
-        if (overlay === null) continue;
-        for (const issue of overlay.summaries) found.set(issue.key, issue);
-      }
       // zban searches titles and bodies, never keys.
       if (key !== undefined && isIssueKey(key)) {
         const resolved = chosenLinked.get(key);
         const named =
           resolved !== undefined
-            ? (yield* readFolderSummaries(
+            ? yield* readFolderSummaries(
                 "listIssues",
                 input.scope,
                 resolved.folder,
                 [key],
                 chosenLinked,
-              )).map((issue) => toSummary(input.scope, issue))
-            : yield* summariesOf("listIssues", input.scope, [key]);
-        for (const summary of named) {
-          if (input.state === "all" || summary.state.category === input.state) {
-            found.set(summary.key, summary);
+              )
+            : yield* readRawSummaries("listIssues", input.scope, [key]);
+        for (const issue of named) {
+          if (input.state === "all" || issue.state === input.state) {
+            found.set(issue.id.toLowerCase(), issue);
           }
         }
       }
       // Each call reads the whole folder anyway, so pages are cut here, after the label filter.
       const { cursor } = input;
       const rest = [...found.values()]
-        .filter((issue) => labelled(issue) && (cursor === undefined || positionOf(issue) < cursor))
+        .filter(labelled)
+        .map((issue) => toSummary(input.scope, issue))
+        .filter((issue) => cursor === undefined || positionOf(issue) < cursor)
         .sort((a, b) => (positionOf(a) < positionOf(b) ? 1 : -1));
       const items = rest.slice(0, input.limit);
       const last = items.at(-1);
@@ -697,8 +718,31 @@ export const make = Effect.gen(function* () {
       };
     }),
 
+    listCandidates: Effect.fn("ZbanIssueTracker.listCandidates")(function* (input) {
+      yield* requireScope("listCandidates", input.scope);
+      const { issues } = yield* listResolvedIssues(
+        "listCandidates",
+        input.scope,
+        STATUSES.all,
+        undefined,
+      );
+      const names = new Set<string>();
+      for (const issue of issues.values()) {
+        for (const label of toLabels(issue)) names.add(label.name);
+      }
+      return {
+        labels: [...names]
+          .sort((a, b) => a.localeCompare(b))
+          .map((name) => ({ name, color: null, description: null })),
+        assignees: [],
+        truncated: false,
+      };
+    }),
+
     getIssueSummaries: Effect.fn("ZbanIssueTracker.getIssueSummaries")(function* (input) {
-      return yield* summariesOf("getIssueSummaries", input.scope, input.keys);
+      yield* requireScope("getIssueSummaries", input.scope);
+      const raw = yield* readRawSummaries("getIssueSummaries", input.scope, input.keys);
+      return raw.map((issue) => toSummary(input.scope, issue));
     }),
 
     getIssue: Effect.fn("ZbanIssueTracker.getIssue")(function* (input) {
@@ -706,10 +750,12 @@ export const make = Effect.gen(function* () {
       if (!isIssueKey(key))
         return yield* failure("getIssue", "not-found", `${input.key} is not a zban key.`);
       yield* requireScope("getIssue", input.scope);
-      const linked = yield* threads.linkedTo({ scope: input.scope, key });
+      const linkedThreads = yield* threads.linkedTo({ scope: input.scope, key });
       const linkedPaths = [
         ...new Set(
-          linked.flatMap(({ worktreePath }) => (worktreePath === null ? [] : [worktreePath])),
+          linkedThreads.flatMap(({ worktreePath }) =>
+            worktreePath === null ? [] : [worktreePath],
+          ),
         ),
       ];
       const chosen = yield* chooseFolders(
@@ -738,19 +784,37 @@ export const make = Effect.gen(function* () {
       );
       const { issue } = loaded;
       const summary = toSummary(input.scope, issue);
+      const scopeIssue =
+        loaded.folder !== input.scope && choice.inProjectFolder
+          ? yield* run("getIssue", input.scope, (at) => getIssue({ ...at, key })).pipe(
+              Effect.orElseSucceed(() => null),
+            )
+          : null;
+      const reverseSource =
+        loaded.folder === input.scope ? issue : (scopeIssue ?? EMPTY_REVERSE_LINKS);
       const projectFolderClosed =
         loaded.folder === input.scope
           ? summary.state.category === "closed"
-          : !choice.inProjectFolder || summary.state.category === "open"
+          : !choice.inProjectFolder
             ? false
-            : yield* run("getIssue", input.scope, (at) => getIssues({ ...at, keys: [key] })).pipe(
-                Effect.map(({ issues }) => issues[0]?.state === "closed"),
-                Effect.orElseSucceed(() => false),
-              );
+            : scopeIssue?.state === "closed";
+      const relations = collectIssueRelations(issue, reverseSource);
+      const refKeys = referencedIssueKeys(relations);
+      const linked = new Map<string, IssueSummary>();
+      if (refKeys.length > 0) {
+        const linkedSummaries: ReadonlyArray<IssueSummary> = yield* readRawSummaries(
+          "getIssue",
+          input.scope,
+          refKeys,
+        ).pipe(Effect.orElseSucceed((): ReadonlyArray<IssueSummary> => []));
+        for (const item of linkedSummaries) linked.set(item.id.toLowerCase(), item);
+      }
+      // Safe while edit is false; enabling edits later must strip this generated footer first.
+      const body = formatIssueBody({ scope: input.scope, issue, relations, linked });
       return {
         ...summary,
-        ...issueActivity({ ...summary, projectFolderClosed }, linked),
-        body: issue.body,
+        ...issueActivity({ ...summary, projectFolderClosed }, linkedThreads),
+        body,
         viewer: null,
         viewerPermissions: READ_ONLY,
         states: [],

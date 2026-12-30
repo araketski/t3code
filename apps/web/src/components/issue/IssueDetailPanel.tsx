@@ -953,7 +953,7 @@ export function IssueDetailPanel({
                   />
                 ))
               )}
-              {detail.capabilities.labels ? (
+              {detail.capabilities.labels && (canLabel || detail.capabilities.edit) ? (
                 <IssueLabelPicker
                   environmentId={environmentId}
                   reference={reference}

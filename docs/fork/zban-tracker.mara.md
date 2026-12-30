@@ -16,6 +16,10 @@ A project whose root folder holds .zban/ needs no setup, unless Settings holds a
 
 When an issue is linked to threads with verified worktrees of the project, the issue panel, the status beside a linked thread, and the issue list all show the current copy chosen from the project folder and those worktrees, committed or uncommitted. A copy is newer than another when the other copy's content appears earlier in its git history and the reverse is not true. An uncommitted edit counts as the last step of that history. If one copy is newer than every other copy with different content, that copy is current. Otherwise the project folder copy is current. An issue missing from the project folder uses the same rule across all verified project worktrees that hold it, and falls back to the file changed last if git cannot decide.
 
+Below the issue description, T3 Code shows task progress (such as "3 of 5 tasks") from the current copy when the issue has tasks, and a Links section when the issue has links in either direction. An epic starts with its child progress (such as "8 of 9 closed") and its children with each child's task progress, followed by parent, blockers, blocked issues, related issues, and discovery links. Own outgoing links come from the current copy, reverse incoming links come from the project folder (so a child created in a worktree appears under its epic only after merge), and each linked issue's title, status, and task count come from that linked issue's current copy. Each resolved link uses the issue's zban:// address so clicking it opens that issue in the panel.
+
+The tracker returns the types, non-default priorities, and tags in use through listCandidates so the issue list filter menu offers zban labels. The issue panel renders no label editing control for read-only zban issues, and the server refuses label edits.
+
 In a chat message, a key in backticks opens the issue panel if the thread's project reads that issue. So does a Markdown link to the zban:// address that link_issue returns, for a folder of any T3 project. Both stay plain text without such an issue, and no zban address reaches a browser.
 
 ---
