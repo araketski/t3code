@@ -1,6 +1,6 @@
 ---
 title: Show a zban issue's links, epics and task progress, and offer its labels in the list filter
-status: todo
+status: in-progress
 type: feature
 parent: t3f-46b71s
 blocked_by:
@@ -41,4 +41,4 @@ The logic stays in `packages/issue-tracker-zban` (ADR-1). No tree view and no fi
 - [ ] The filter menu offers the labels in use, and picking one narrows the list
 - [ ] The issue panel still offers no change to labels
 - [ ] A linked issue shows the same status here and in its own panel
-- [ ] REQ-ZBAN-ISSUES describes all three, and the limit for a child created in a worktree
+- [x] REQ-ZBAN-ISSUES describes all three, and the limit for a child created in a worktree
