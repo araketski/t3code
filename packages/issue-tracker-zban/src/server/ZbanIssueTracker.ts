@@ -548,7 +548,6 @@ export const make = Effect.gen(function* () {
     scope: string,
     named: ReadonlyArray<string>,
   ) {
-    yield* requireScope(operation, scope);
     const keys = [...new Set(named.map((key) => key.toLowerCase()).filter(isIssueKey))];
     if (keys.length === 0) return [];
     const linked = yield* threads.linkedWorktrees({ scope, keys });
@@ -565,15 +564,6 @@ export const make = Effect.gen(function* () {
       { concurrency: 4 },
     );
     return found.flat();
-  });
-
-  const summariesOf = Effect.fn("ZbanIssueTracker.summariesOf")(function* (
-    operation: string,
-    scope: string,
-    named: ReadonlyArray<string>,
-  ) {
-    const raw = yield* readRawSummaries(operation, scope, named);
-    return raw.map((issue) => toSummary(scope, issue));
   });
 
   const listResolvedIssues = Effect.fn("ZbanIssueTracker.listResolvedIssues")(function* (
@@ -744,7 +734,9 @@ export const make = Effect.gen(function* () {
     }),
 
     getIssueSummaries: Effect.fn("ZbanIssueTracker.getIssueSummaries")(function* (input) {
-      return yield* summariesOf("getIssueSummaries", input.scope, input.keys);
+      yield* requireScope("getIssueSummaries", input.scope);
+      const raw = yield* readRawSummaries("getIssueSummaries", input.scope, input.keys);
+      return raw.map((issue) => toSummary(input.scope, issue));
     }),
 
     getIssue: Effect.fn("ZbanIssueTracker.getIssue")(function* (input) {
