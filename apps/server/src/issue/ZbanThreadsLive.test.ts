@@ -348,12 +348,26 @@ it.effect(
         completedAt: at("2026-12-01T00:02:00.000Z"),
         ordinal: 2,
       });
+      yield* record(worker, RunId.make("worker:0"), "opencode-call", {
+        toolName: "t3u-1a2b3c4d-zban_update_issue",
+        input: { id: "app-k3x9mq", priority: "high" },
+        output: { id: "app-k3x9mq" },
+        completedAt: at("2026-12-01T00:03:30.000Z"),
+        ordinal: 1,
+      });
+      yield* record(worker, RunId.make("worker:0"), "opencode-linear-call", {
+        toolName: "t3u-1a2b3c4d-linear_update_issue",
+        input: { id: "app-k3x9mq", priority: "low" },
+        output: { id: "app-k3x9mq" },
+        completedAt: at("2026-12-01T00:03:45.000Z"),
+        ordinal: 2,
+      });
       yield* record(worker, RunId.make("worker:0"), "close-call", {
         toolName: "zban.update_issue",
         input: { id: "app-k3x9mq", status: "done" },
         output: '{"id":"app-k3x9mq","closed_at":"2026-12-01T00:05:00Z"}',
         completedAt: at("2026-12-01T00:05:00.000Z"),
-        ordinal: 1,
+        ordinal: 3,
       });
 
       yield* record(lead, RunId.make("lead:0"), "failed-call", {
@@ -416,6 +430,14 @@ it.effect(
           outputClosedAt: null,
         },
         {
+          id: "opencode-call",
+          threadId: worker,
+          model: "gemini-4-neon",
+          action: "update",
+          at: "2026-12-01T00:03:30.000Z",
+          outputClosedAt: null,
+        },
+        {
           id: "close-call",
           threadId: worker,
           model: "gemini-4-neon",
@@ -434,7 +456,8 @@ it.effect(
         replaceOld: ["- [ ] Ship it"],
         replaceNew: ["- [x] Ship it"],
       });
-      expect(calls[2]?.changes.status).toBe("done");
+      expect(calls[2]?.changes.priority).toBe("high");
+      expect(calls[3]?.changes.status).toBe("done");
 
       expect(yield* issueCalls({ threadIds: [], key: "app-k3x9mq" })).toEqual([]);
 

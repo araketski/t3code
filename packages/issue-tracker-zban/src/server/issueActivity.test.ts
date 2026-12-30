@@ -410,3 +410,52 @@ it("prunes plain linked entries only for threads with recorded activity", () => 
     body: "Linked from <t3-thread://v1/idle>",
   });
 });
+
+// @mara verifies REQ-ZBAN-ACTIVITY
+it("keeps closing attribution on the original closer when a later call changes done to cancelled", () => {
+  const closedAt = "2026-12-02T10:00:00Z";
+  const firstCloser = call({
+    id: "close-done",
+    threadId: ThreadId.make("first"),
+    model: "claude-opus-5-6",
+    at: "2026-12-02T10:00:00.400Z",
+    changes: { status: "done" },
+    outputClosedAt: closedAt,
+  });
+  const laterCancel = call({
+    id: "later-cancel",
+    threadId: ThreadId.make("second"),
+    model: "gpt-6.3-astra",
+    at: "2026-12-03T12:00:00.000Z",
+    changes: { append: "## Note\n\nSuperseded.", status: "cancelled" },
+    outputClosedAt: closedAt,
+  });
+  const activity = issueActivity(
+    closedIssue(closedAt),
+    [thread("first", null, "completed"), thread("second", null, "completed")],
+    [firstCloser, laterCancel],
+    "/work/app",
+  );
+
+  expect(
+    activity.comments.map(({ id, author, createdAt, body }) => ({
+      id,
+      author: author?.login,
+      createdAt,
+      firstLine: body.split("\n")[0],
+    })),
+  ).toEqual([
+    {
+      id: "closed",
+      author: "Claude Opus 5.6",
+      createdAt: closedAt,
+      firstLine: "Closed in <t3-thread://v1/first>",
+    },
+    {
+      id: "call:later-cancel",
+      author: "GPT-6.3-Astra",
+      createdAt: "2026-12-03T12:00:00.000Z",
+      firstLine: "Added Note, moved to cancelled in <t3-thread://v1/second>",
+    },
+  ]);
+});

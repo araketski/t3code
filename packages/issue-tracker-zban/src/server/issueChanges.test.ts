@@ -550,3 +550,69 @@ it("picks a fence longer than any backtick run inside folded text", () => {
   expect(long).toContain("…\n```");
   expect(long).not.toContain("x".repeat(1201));
 });
+
+// @mara verifies REQ-ZBAN-ACTIVITY
+it("recognizes OpenCode 2 prefixed zban tools and rejects other prefixed servers", () => {
+  expect(zbanToolAction("t3u-1a2b3c4d-zban_create_issue", null)).toBe("create");
+  expect(zbanToolAction("t3u-1a2b3c4d-zban_update_issue", null)).toBe("update");
+  expect(zbanToolAction("t3u-1a2b3c4d-linear_update_issue", null)).toBeNull();
+  expect(zbanToolAction("t3u-nothex00-zban_update_issue", null)).toBeNull();
+});
+
+// @mara verifies REQ-ZBAN-ACTIVITY
+it("matches zban checklist markers, ignores fenced code, and keeps opposite duplicate transitions", () => {
+  const diff = extractChecklistDiff(
+    [
+      "* [ ] Star task\n+ [ ] Plus task\n1. [ ] Numbered task\n```md\n- [ ] Fenced example\n```",
+      "- [ ] Duplicate\n- [x] Duplicate",
+    ],
+    [
+      "* [x] Star task\n+ [x] Plus task\n1. [x] Numbered task\n```md\n- [x] Fenced example\n```",
+      "- [x] Duplicate\n- [ ] Duplicate",
+    ],
+  );
+  expect(diff.ticked).toEqual(["Star task", "Plus task", "Numbered task", "Duplicate"]);
+  expect(diff.unticked).toEqual(["Duplicate"]);
+  expect(diff.descriptionEdits).toHaveLength(1);
+});
+
+// @mara verifies REQ-ZBAN-ACTIVITY
+it("reports explicitly cleared descriptions and bounds huge inline fields and lists", () => {
+  const cleared = parseIssueToolCall(
+    {
+      id: "clear-1",
+      threadId: ThreadId.make("thread-a"),
+      status: "completed",
+      updatedAt: "2026-12-01T10:00:00.000Z",
+      completedAt: "2026-12-01T10:00:00.000Z",
+      runModel: "gpt-6.3-astra",
+      toolName: "zban.update_issue",
+      toolSourceKey: "mcp:zban",
+      inputJson: JSON.stringify({ id: "app-aaaaaa", body: "" }),
+      outputJson: JSON.stringify({ id: "app-aaaaaa" }),
+    },
+    "app-aaaaaa",
+  );
+  expect(cleared?.changes.body).toBe("");
+  expect(summarizeIssueCall(cleared!, options)).toBe(`Cleared the description in ${threadLink}`);
+
+  const huge = summarizeIssueCall(
+    call({
+      changes: {
+        title: `${"a".repeat(158)}😀${"b".repeat(50_000)}`,
+        addTag: Array.from({ length: 15 }, (_, index) => `tag-${index + 1}`),
+        addRelated: Array.from(
+          { length: 12 },
+          (_, index) => `app-0000${String(index).padStart(2, "0")}`,
+        ),
+      },
+    }),
+    options,
+  );
+  expect(huge).not.toBeNull();
+  expect(huge!.length).toBeLessThan(2_000);
+  expect(huge).toContain("… and 5 more");
+  expect(huge).toContain("… and 2 more");
+  // Ensure the emoji surrogate pair was not split into a lone surrogate.
+  expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(huge!)).toBe(false);
+});

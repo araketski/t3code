@@ -225,6 +225,7 @@ const make = Effect.gen(function* () {
   const issueCalls = Effect.fn("ZbanThreadsLive.issueCalls")(
     function* (input: { readonly threadIds: ReadonlyArray<ThreadId>; readonly key: string }) {
       if (input.threadIds.length === 0) return [];
+      // SQLite prefilters completed create/update calls before parseIssueToolCall checks provider/key.
       const rows = yield* sql`
         SELECT
           i.turn_item_id AS id,

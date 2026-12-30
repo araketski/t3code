@@ -31,6 +31,8 @@ function remark({ role, run }: LinkedThread): string {
 
 const agent = (name: string): IssueActor => ({ login: name, name: null, avatarUrl: null });
 
+const MAX_CALL_ENTRIES = 200;
+
 interface Entry {
   readonly comment: IssueComment;
   readonly sortAt: number;
@@ -62,24 +64,36 @@ export function issueActivity(
 
   let closingCall: IssueToolCall | null = null;
   if (closed && issue.closedAt !== null) {
-    const findLastClosing = (matches: (call: IssueToolCall) => boolean): IssueToolCall | null =>
-      calls.toReversed().find(matches) ?? null;
-    closingCall = findLastClosing(
-      (call) =>
-        isClosingStatus(call.changes.status) &&
-        call.outputClosedAt !== null &&
-        Date.parse(call.outputClosedAt) === closedAtMs,
-    );
-    if (closingCall === null) {
-      closingCall = findLastClosing(
+    // zban preserves closed_at on done -> cancelled, so the first match owns the closing.
+    closingCall =
+      calls.find(
         (call) =>
           isClosingStatus(call.changes.status) &&
-          call.outputClosedAt === null &&
-          Number.isFinite(closedAtMs) &&
-          Math.abs(Date.parse(call.at) - closedAtMs) <= 10_000,
-      );
+          call.outputClosedAt !== null &&
+          Date.parse(call.outputClosedAt) === closedAtMs,
+      ) ?? null;
+    if (closingCall === null) {
+      closingCall =
+        calls.find(
+          (call) =>
+            isClosingStatus(call.changes.status) &&
+            call.outputClosedAt === null &&
+            Number.isFinite(closedAtMs) &&
+            Math.abs(Date.parse(call.at) - closedAtMs) <= 10_000,
+        ) ?? null;
     }
   }
+
+  const boundedCalls =
+    calls.length <= MAX_CALL_ENTRIES
+      ? calls
+      : [
+          ...(closingCall !== null &&
+          !calls.slice(-MAX_CALL_ENTRIES).some((call) => call.id === closingCall.id)
+            ? [closingCall]
+            : []),
+          ...calls.slice(-MAX_CALL_ENTRIES),
+        ];
 
   const threadById = new Map(threads.map((thread) => [thread.id, thread]));
   const threadsWithActivity = new Set<ThreadId>();
@@ -89,15 +103,19 @@ export function issueActivity(
   };
   const entries: Entry[] = [];
 
-  for (const call of calls) {
+  for (const call of boundedCalls) {
     const isClosing = closingCall !== null && call.id === closingCall.id;
     const body = summarizeIssueCall(call, { scope, omitClosingStatus: isClosing });
     if (body === null) continue;
     threadsWithActivity.add(call.threadId);
     const callMs = Date.parse(call.at);
-    // zban stores closed_at in whole seconds; clamp so clients sorting by createdAt keep Closed last.
+    // zban stores closed_at in whole seconds; clamp small rounding drift so Closed stays last.
     const createdAt =
-      isClosing && issue.closedAt !== null && Number.isFinite(closedAtMs) && callMs > closedAtMs
+      isClosing &&
+      issue.closedAt !== null &&
+      Number.isFinite(closedAtMs) &&
+      callMs > closedAtMs &&
+      callMs - closedAtMs < 2_000
         ? issue.closedAt
         : call.at;
     entries.push({

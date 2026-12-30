@@ -811,13 +811,10 @@ export const make = Effect.gen(function* () {
       }
       // Safe while edit is false; enabling edits later must strip this generated footer first.
       const body = formatIssueBody({ scope: input.scope, issue, relations, linked });
-      const calls =
-        linkedThreads.length === 0
-          ? []
-          : yield* threads.issueCalls({
-              threadIds: linkedThreads.map(({ id }) => id),
-              key,
-            });
+      const calls = yield* threads.issueCalls({
+        threadIds: linkedThreads.map(({ id }) => id),
+        key,
+      });
       return {
         ...summary,
         ...issueActivity({ ...summary, projectFolderClosed }, linkedThreads, calls, input.scope),

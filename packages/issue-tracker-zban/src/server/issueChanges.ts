@@ -31,7 +31,9 @@ export function zbanToolAction(
     const operation = `${action}_issue`;
     const bySource =
       toolSourceKey === "mcp:zban" && new RegExp(`(?:^|[._:/-])${operation}$`, "i").test(toolName);
-    const byName = new RegExp(`^(?:mcp__)?zban[._:/-]+${operation}$`, "i").test(toolName);
+    const byName = new RegExp(`^(?:mcp__|t3u-[0-9a-f]{8}-)?zban[._:/-]+${operation}$`, "i").test(
+      toolName,
+    );
     if (bySource || byName) return action;
   }
   return null;
@@ -57,6 +59,7 @@ function parseInputObject(inputJson: string | null): Record<string, unknown> | n
   return parsed.ok && isRecord(parsed.value) ? parsed.value : null;
 }
 
+// Unwraps Codex objects, Claude { structuredContent, content }, and Antigravity JSON strings.
 function parseOutput(outputJson: string | null): {
   readonly failed: boolean;
   readonly record: Record<string, unknown> | null;
@@ -145,7 +148,7 @@ function extractChanges(input: Record<string, unknown>): IssueToolChanges {
     addTag: stringList(input, "add_tag", true),
     removeTag: stringList(input, "remove_tag", true),
     append: textField(input, "append"),
-    body: textField(input, "body"),
+    body: typeof input.body === "string" ? input.body : null,
     replaceOld: stringList(input, "replace_old", false),
     replaceNew: stringList(input, "replace_new", false),
     handoff: textField(input, "handoff"),
@@ -185,40 +188,65 @@ export function parseIssueToolCall(row: RawIssueToolRow, targetKey: string): Iss
   };
 }
 
-const UNCHECKED_LINE = /^\s*-\s+\[\s\]\s+(.+)$/;
-const CHECKED_LINE = /^\s*-\s+\[[xX]\]\s+(.+)$/;
-const CHECKBOX_LINE = /^(\s*-\s+)\[[xX ]\](\s+)(.+)$/;
+const CHECKBOX_LINE = /^(\s*(?:[-*+]|\d+[.)])\s+)\[([ xX])\](\s+)(.+)$/;
+const FENCE_OPEN = /^\s*(`{3,}|~{3,})/;
 
-type ChecklistEntry = { readonly checked: boolean; readonly label: string };
+type ChecklistEntry = {
+  readonly checked: boolean;
+  readonly label: string;
+  readonly normalized: string;
+};
 
-function checklistLines(text: string): ReadonlyArray<ChecklistEntry> {
-  return text.split("\n").flatMap((line): ReadonlyArray<ChecklistEntry> => {
-    const unchecked = UNCHECKED_LINE.exec(line);
-    if (unchecked !== null) return [{ checked: false, label: unchecked[1]!.trim() }];
-    const checked = CHECKED_LINE.exec(line);
-    if (checked !== null) return [{ checked: true, label: checked[1]!.trim() }];
-    return [];
+function parseChecklistLines(lines: ReadonlyArray<string>): ReadonlyArray<ChecklistEntry | null> {
+  let fenceChar: "`" | "~" | null = null;
+  let fenceLength = 0;
+  return lines.map((line) => {
+    const trimmed = line.trim();
+    if (fenceChar !== null) {
+      if (
+        trimmed.startsWith(fenceChar.repeat(fenceLength)) &&
+        /^[`~]+\s*$/.test(trimmed) &&
+        trimmed
+          .replace(/\s+$/, "")
+          .split("")
+          .every((c) => c === fenceChar)
+      ) {
+        fenceChar = null;
+        fenceLength = 0;
+      }
+      return null;
+    }
+    const open = FENCE_OPEN.exec(line);
+    if (open !== null) {
+      const marker = open[1]!;
+      const char = marker[0] as "`" | "~";
+      if (char === "~" || !line.slice(open.index + marker.length).includes("`")) {
+        fenceChar = char;
+        fenceLength = marker.length;
+        return null;
+      }
+    }
+    const match = CHECKBOX_LINE.exec(line);
+    if (match === null) return null;
+    const checked = match[2] !== " ";
+    return {
+      checked,
+      label: match[4]!.trim(),
+      normalized: `${match[1]}[ ]${match[3]}${match[4]}`,
+    };
   });
 }
 
-function countByLabel(lines: ReadonlyArray<ChecklistEntry>, checked: boolean): Map<string, number> {
+function countByLabel(
+  entries: ReadonlyArray<ChecklistEntry | null>,
+  checked: boolean,
+): Map<string, number> {
   const counts = new Map<string, number>();
-  for (const line of lines) {
-    if (line.checked !== checked) continue;
-    counts.set(line.label, (counts.get(line.label) ?? 0) + 1);
+  for (const entry of entries) {
+    if (entry === null || entry.checked !== checked) continue;
+    counts.set(entry.label, (counts.get(entry.label) ?? 0) + 1);
   }
   return counts;
-}
-
-function normalizeCheckboxes(text: string, labels: ReadonlySet<string>): string {
-  return text
-    .split("\n")
-    .map((line) => {
-      const match = CHECKBOX_LINE.exec(line);
-      if (match === null || !labels.has(match[3]!.trim())) return line;
-      return `${match[1]}[ ]${match[2]}${match[3]}`;
-    })
-    .join("\n");
 }
 
 export function extractChecklistDiff(
@@ -239,16 +267,38 @@ export function extractChecklistDiff(
   for (let index = 0; index < pairCount; index += 1) {
     const oldText = replaceOld[index]!;
     const newText = replaceNew[index]!;
-    const oldLines = checklistLines(oldText);
-    const newLines = checklistLines(newText);
-    const oldChecked = countByLabel(oldLines, true);
-    const oldUnchecked = countByLabel(oldLines, false);
-    const newChecked = countByLabel(newLines, true);
-    const newUnchecked = countByLabel(newLines, false);
+    const oldLines = oldText.split("\n");
+    const newLines = newText.split("\n");
+    const oldEntries = parseChecklistLines(oldLines);
+    const newEntries = parseChecklistLines(newLines);
+    if (oldLines.length === newLines.length) {
+      let hasOtherEdit = false;
+      for (let lineIndex = 0; lineIndex < oldLines.length; lineIndex += 1) {
+        if (oldLines[lineIndex] === newLines[lineIndex]) continue;
+        const before = oldEntries[lineIndex] ?? null;
+        const after = newEntries[lineIndex] ?? null;
+        if (
+          before !== null &&
+          after !== null &&
+          before.normalized === after.normalized &&
+          before.checked !== after.checked
+        ) {
+          if (after.checked) ticked.push(after.label);
+          else unticked.push(after.label);
+        } else {
+          hasOtherEdit = true;
+        }
+      }
+      if (hasOtherEdit) descriptionEdits.push({ oldText, newText });
+      continue;
+    }
+    const oldChecked = countByLabel(oldEntries, true);
+    const oldUnchecked = countByLabel(oldEntries, false);
+    const newChecked = countByLabel(newEntries, true);
+    const newUnchecked = countByLabel(newEntries, false);
     const labels = new Set<string>();
-    for (const line of newLines) labels.add(line.label);
-    for (const line of oldLines) labels.add(line.label);
-    const transitioned = new Set<string>();
+    for (const entry of newEntries) if (entry !== null) labels.add(entry.label);
+    for (const entry of oldEntries) if (entry !== null) labels.add(entry.label);
     for (const label of labels) {
       const checkedDelta = (newChecked.get(label) ?? 0) - (oldChecked.get(label) ?? 0);
       const uncheckedDelta = (newUnchecked.get(label) ?? 0) - (oldUnchecked.get(label) ?? 0);
@@ -256,17 +306,26 @@ export function extractChecklistDiff(
       for (let i = 0; i < tickedCount; i += 1) ticked.push(label);
       const untickedCount = Math.min(Math.max(0, uncheckedDelta), Math.max(0, -checkedDelta));
       for (let i = 0; i < untickedCount; i += 1) unticked.push(label);
-      if (tickedCount > 0 || untickedCount > 0) transitioned.add(label);
     }
-    if (normalizeCheckboxes(oldText, transitioned) !== normalizeCheckboxes(newText, transitioned)) {
-      descriptionEdits.push({ oldText, newText });
-    }
+    descriptionEdits.push({ oldText, newText });
   }
   return { ticked, unticked, descriptionEdits };
 }
 
+function boundedText(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  const cut = Math.max(0, maxChars - 1);
+  const code = cut > 0 ? text.charCodeAt(cut - 1) : 0;
+  const end = code >= 0xd800 && code <= 0xdbff ? cut - 1 : cut;
+  return `${text.slice(0, end)}…`;
+}
+
+function boundedInline(text: string, maxChars: number): string {
+  return escapeMarkdownTitle(boundedText(text.replace(/\s+/g, " ").trim(), maxChars));
+}
+
 function fencedBlock(lang: string, text: string, maxChars: number): string {
-  const bounded = text.length <= maxChars ? text : `${text.slice(0, Math.max(0, maxChars - 1))}…`;
+  const bounded = boundedText(text, maxChars);
   let longest = 0;
   for (const run of bounded.match(/`+/g) ?? []) longest = Math.max(longest, run.length);
   const fence = "`".repeat(Math.max(3, longest + 1));
@@ -275,7 +334,7 @@ function fencedBlock(lang: string, text: string, maxChars: number): string {
 
 function taskList(items: ReadonlyArray<string>, label: string): string {
   const shown = items.slice(0, 20);
-  const lines = shown.map((item) => `- ${escapeMarkdownTitle(item)}`);
+  const lines = shown.map((item) => `- ${boundedInline(item, 200)}`);
   if (items.length > shown.length) lines.push(`- … and ${items.length - shown.length} more`);
   const list = lines.join("\n");
   if (items.length <= 5) return list;
@@ -285,11 +344,21 @@ function taskList(items: ReadonlyArray<string>, label: string): string {
 function issueLink(scope: string, key: string): string {
   const lower = key.toLowerCase();
   if (isIssueKey(lower)) return `[\`${key}\`](<${issueUrl({ directory: scope, key: lower })}>)`;
-  return escapeMarkdownTitle(key);
+  return boundedInline(key, 60);
+}
+
+function boundedList(
+  items: ReadonlyArray<string>,
+  format: (item: string) => string,
+  limit = 10,
+): string {
+  const shown = items.slice(0, limit).map(format);
+  const remaining = items.length - shown.length;
+  return remaining > 0 ? `${shown.join(", ")}, … and ${remaining} more` : shown.join(", ");
 }
 
 function linkList(scope: string, keys: ReadonlyArray<string>): string {
-  return keys.map((key) => issueLink(scope, key)).join(", ");
+  return boundedList(keys, (key) => issueLink(scope, key));
 }
 
 function firstHeading(text: string): string | null {
@@ -297,7 +366,7 @@ function firstHeading(text: string): string | null {
     const trimmed = line.trim();
     if (trimmed.length === 0) continue;
     const match = /^#{1,6}\s+(.+)$/.exec(trimmed);
-    return match === null ? null : escapeMarkdownTitle(match[1]!);
+    return match === null ? null : boundedInline(match[1]!, 120);
   }
   return null;
 }
@@ -327,7 +396,7 @@ export function summarizeIssueCall(
     details.push(taskList(diff.unticked, "Unticked tasks"));
   }
   if (changes.title !== null) {
-    clauses.push(`renamed to "${escapeMarkdownTitle(changes.title)}"`);
+    clauses.push(`renamed to "${boundedInline(changes.title, 160)}"`);
   }
   if (changes.append !== null) {
     const heading = firstHeading(changes.append);
@@ -351,10 +420,14 @@ export function summarizeIssueCall(
     );
   }
   if (changes.body !== null) {
-    clauses.push("rewrote the description");
-    details.push(
-      `<details><summary>New description</summary>\n\n${fencedBlock("markdown", changes.body, 1200)}\n\n</details>`,
-    );
+    if (changes.body.trim().length === 0) {
+      clauses.push("cleared the description");
+    } else {
+      clauses.push("rewrote the description");
+      details.push(
+        `<details><summary>New description</summary>\n\n${fencedBlock("markdown", changes.body, 1200)}\n\n</details>`,
+      );
+    }
   }
   if (changes.parent !== null) clauses.push(`moved under ${issueLink(scope, changes.parent)}`);
   if (changes.noParent) clauses.push("removed parent");
@@ -375,16 +448,16 @@ export function summarizeIssueCall(
   }
   if (changes.noDiscoveredFrom) clauses.push("removed discovery link");
   if (changes.priority !== null) {
-    clauses.push(`set priority to ${escapeMarkdownTitle(changes.priority)}`);
+    clauses.push(`set priority to ${boundedInline(changes.priority, 40)}`);
   }
   if (changes.type !== null) {
-    clauses.push(`changed type to ${escapeMarkdownTitle(changes.type)}`);
+    clauses.push(`changed type to ${boundedInline(changes.type, 40)}`);
   }
   if (changes.addTag.length > 0) {
-    clauses.push(`tagged ${changes.addTag.map((tag) => escapeMarkdownTitle(tag)).join(", ")}`);
+    clauses.push(`tagged ${boundedList(changes.addTag, (tag) => boundedInline(tag, 60))}`);
   }
   if (changes.removeTag.length > 0) {
-    clauses.push(`untagged ${changes.removeTag.map((tag) => escapeMarkdownTitle(tag)).join(", ")}`);
+    clauses.push(`untagged ${boundedList(changes.removeTag, (tag) => boundedInline(tag, 60))}`);
   }
   if (changes.handoff !== null) {
     clauses.push("left a handoff note");
@@ -393,7 +466,7 @@ export function summarizeIssueCall(
     );
   }
   if (changes.status !== null && !(options.omitClosingStatus && isClosingStatus(changes.status))) {
-    clauses.push(`moved to ${escapeMarkdownTitle(changes.status)}`);
+    clauses.push(`moved to ${boundedInline(changes.status, 40)}`);
   }
 
   if (clauses.length === 0) return null;
