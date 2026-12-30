@@ -29,10 +29,13 @@ it("tells who works on an issue from the threads it is linked to", () => {
     thread("idle", "review", null),
     thread("odd", "general", "completed"),
   ];
-  const names = (closedAt: string | null, linked: ReadonlyArray<LinkedThread>) =>
-    issueActivity({ closedAt }, linked).assignees.map(({ login }) => login);
+  const open = { state: { category: "open", name: "todo" }, closedAt: null } as const;
+  const closedAt = "2026-12-02T10:00:00Z";
+  const closed = { state: { category: "closed", name: "done" }, closedAt } as const;
+  const names = (issue: Parameters<typeof issueActivity>[0], linked: ReadonlyArray<LinkedThread>) =>
+    issueActivity(issue, linked).assignees.map(({ login }) => login);
 
-  expect(issueActivity({ closedAt: null }, threads).comments.map(({ body }) => body)).toEqual([
+  expect(issueActivity(open, threads).comments.map(({ body }) => body)).toEqual([
     "Linked from <t3-thread://v1/lead>",
     "Working on it in <t3-thread://v1/worker>",
     "Working on it in <t3-thread://v1/second>",
@@ -43,20 +46,18 @@ it("tells who works on an issue from the threads it is linked to", () => {
     "Linked from <t3-thread://v1/odd>",
   ]);
   // The workers go before the thread that waits for them, and two of one model are one name.
-  expect(names(null, threads)).toEqual(["Claude Opus 5.6"]);
-  expect(names(null, [threads[0]!, thread("reviewer", "review", "active")])).toEqual([
+  expect(names(open, threads)).toEqual(["Claude Opus 5.6"]);
+  expect(names(open, [threads[0]!, thread("reviewer", "review", "active")])).toEqual([
     "GPT-6.3-Astra",
   ]);
-  expect(names(null, [thread("done", "implementation", "completed")])).toEqual([]);
-  expect(names("2026-12-02T10:00:00Z", threads)).toEqual([]);
+  expect(names(open, [thread("done", "implementation", "completed")])).toEqual([]);
+  expect(names({ ...closed, closedAt: null }, threads)).toEqual([]);
   const earlier = { ...threads[0]!, linkedAt: "2026-11-30T10:00:00.000Z" };
-  expect(
-    issueActivity({ closedAt: "2026-12-02T10:00:00Z" }, [threads[3]!, earlier]).comments.map(
-      ({ body }) => body,
-    ),
-  ).toEqual([
+  expect(issueActivity(closed, [threads[3]!, earlier]).comments.map(({ body }) => body)).toEqual([
     "Linked from <t3-thread://v1/lead>",
     "Reviewed in <t3-thread://v1/reviewer>",
     "Closed",
   ]);
+  // The status decides, as a reopened issue's file can keep the old time.
+  expect(issueActivity({ ...open, closedAt }, []).comments).toEqual([]);
 });

@@ -2,7 +2,7 @@
  * Who works on an issue, told by the threads it is linked to. zban names no people and keeps no
  * history, so an agent stands in for the assignee and each linked thread for a remark.
  */
-import type { IssueActor, IssueComment } from "@t3tools/contracts/issue";
+import type { IssueActor, IssueComment, IssueState } from "@t3tools/contracts/issue";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 
@@ -30,13 +30,14 @@ const agent = (name: string): IssueActor => ({ login: name, name: null, avatarUr
 
 // @mara implements REQ-ZBAN-ACTIVITY
 export function issueActivity(
-  issue: { readonly closedAt: string | null },
+  issue: { readonly state: IssueState; readonly closedAt: string | null },
   threads: ReadonlyArray<LinkedThread>,
 ): {
   readonly assignees: ReadonlyArray<IssueActor>;
   readonly comments: ReadonlyArray<IssueComment>;
 } {
-  const running = issue.closedAt === null ? threads.filter(({ run }) => run === "active") : [];
+  const open = issue.state.category === "open";
+  const running = open ? threads.filter(({ run }) => run === "active") : [];
   const workers = running.filter(({ role }) => role === "implementation");
   const holders =
     workers.length > 0 ? workers : running.filter(({ role }) => ROLES.get(role) === undefined);
@@ -51,7 +52,7 @@ export function issueActivity(
         createdAt: thread.linkedAt,
         url: null,
       })),
-      ...(issue.closedAt === null
+      ...(open || issue.closedAt === null
         ? []
         : [
             {

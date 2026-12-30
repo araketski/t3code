@@ -1,96 +1,108 @@
 /**
- * The threads a zban issue is linked to, with what each was asked to do. The role is in no thread
- * record, only in the stored `delegate_task` call of the thread that delegated it.
+ * The threads a zban issue is linked to, with what each was asked to do.
  *
  * @module issue/ZbanThreadsLive
  */
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
-import { ThreadIssueLink, threadIssueKeysEqual } from "@t3tools/contracts/issue";
-import { OrchestrationV2RunStatus } from "@t3tools/contracts/orchestrationV2";
+import { threadIssueKeysEqual } from "@t3tools/contracts/issue";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import * as ZbanThreads from "@t3tools/issue-tracker-zban/server/ZbanThreads";
 import { ZBAN_KIND } from "@t3tools/issue-tracker-zban/shared/zban";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { listLinkedIssueThreads } from "./linkedThreads.ts";
 
-const decodeThreads = Schema.decodeUnknownEffect(
+const decodeWork = Schema.decodeUnknownEffect(
   Schema.Array(
     Schema.Struct({
       id: ThreadId,
-      model: Schema.String,
-      issues: Schema.fromJsonString(Schema.Array(ThreadIssueLink)),
-      status: Schema.NullOr(OrchestrationV2RunStatus),
-      role: Schema.NullOr(Schema.String),
+      model: Schema.NullOr(Schema.String),
+      prompt: Schema.NullOr(Schema.String),
     }),
   ),
 );
 
-function runOf(status: OrchestrationV2RunStatus | null): ZbanThreads.LinkedThread["run"] {
-  switch (status) {
-    case null:
-    case "rolled_back":
-      return null;
+/** `taskPrompt` opens a delegated task with its role, which T3 stores nowhere else by child. */
+const ROLE_LINE = /^Act as the (\w+) sub-agent for this task\./;
+
+function runOf(shell: OrchestrationV2ThreadShell): ZbanThreads.LinkedThread["run"] {
+  if (shell.activityRunStatus != null) return "active";
+  switch (shell.status) {
     case "completed":
     case "failed":
-      return status;
+      return shell.status;
     case "interrupted":
     case "cancelled":
       return "stopped";
     default:
-      return "active";
+      return null;
   }
 }
 
 // @mara implements REQ-ZBAN-ACTIVITY
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  const store = yield* ProjectionStore.ProjectionStoreV2;
 
   const linkedTo = Effect.fn("ZbanThreadsLive.linkedTo")(
     function* (issue: { readonly scope: string; readonly key: string }) {
       const key = { tracker: ZBAN_KIND, host: "zban", ...issue };
-      const { threads } = yield* listLinkedIssueThreads(key).pipe(
+      const linked = yield* listLinkedIssueThreads(key).pipe(
         Effect.provideService(SqlClient.SqlClient, sql),
       );
-      if (threads.length === 0) return [];
-      // The first call to name a child is the one that made it; a later one may cite it.
+      if (linked.threads.length === 0) return [];
+      const threadIds = linked.threads.map(({ id }) => id);
+      const { threads, archivedThreads } = yield* store.getShellSnapshot({ threadIds });
+      // A thread's own model is the one its next run will use.
       const rows = yield* sql`
         SELECT t.thread_id AS id,
-          json_extract(t.payload_json, '$.modelSelection.model') AS model,
-          json_extract(t.payload_json, '$.issues') AS issues,
-          (SELECT run.status FROM orchestration_v2_projection_runs AS run
-            WHERE run.thread_id = t.thread_id ORDER BY run.ordinal DESC LIMIT 1) AS status,
-          (SELECT json_extract(item.payload_json, '$.input.role')
-            FROM orchestration_v2_projection_turn_items AS item
-            WHERE item.thread_id = json_extract(t.payload_json, '$.lineage.parentThreadId')
-              AND item.type = 'dynamic_tool'
-              AND instr(item.payload_json, t.thread_id) > 0
-              AND json_extract(item.payload_json, '$.toolName') LIKE '%delegate_task'
-            ORDER BY item.ordinal LIMIT 1) AS role
+          (SELECT json_extract(run.payload_json, '$.modelSelection.model')
+            FROM orchestration_v2_projection_runs AS run
+            WHERE run.thread_id = t.thread_id
+              AND json_extract(run.payload_json, '$.startedAt') IS NOT NULL
+            ORDER BY run.ordinal DESC LIMIT 1) AS model,
+          (SELECT substr(json_extract(task.payload_json, '$.prompt'), 1, 100)
+            FROM orchestration_v2_projection_subagents AS task
+            WHERE task.child_thread_id = t.thread_id AND task.origin = 'app_owned'
+            ORDER BY task.started_at, task.subagent_id LIMIT 1) AS prompt
         FROM orchestration_v2_projection_threads AS t
-        WHERE ${sql.in(
-          "t.thread_id",
-          threads.map(({ id }) => id),
-        )}
-      `.pipe(NodeSqliteClient.readOnly, Effect.flatMap(decodeThreads));
-      return rows.flatMap(({ id, model, issues, status, role }) => {
-        const link = issues.find((candidate) => threadIssueKeysEqual(candidate, key));
-        return link === undefined
-          ? []
-          : [{ id, model, role, linkedAt: link.linkedAt, run: runOf(status) }];
+        WHERE ${sql.in("t.thread_id", threadIds)}
+      `.pipe(NodeSqliteClient.readOnly, Effect.flatMap(decodeWork));
+      const work = new Map(rows.map((row) => [row.id, row]));
+      return [...threads, ...archivedThreads].flatMap((shell) => {
+        const link = shell.issues?.find((candidate) => threadIssueKeysEqual(candidate, key));
+        if (link === undefined) return [];
+        const { model, prompt } = work.get(shell.id) ?? { model: null, prompt: null };
+        return [
+          {
+            id: shell.id,
+            model: model ?? shell.modelSelection.model,
+            role: prompt?.match(ROLE_LINE)?.[1] ?? null,
+            linkedAt: link.linkedAt,
+            run: runOf(shell),
+          },
+        ];
       });
     },
+    // An interrupted read must stay one, or the server would cache the issue without its threads.
     Effect.catchCause((cause) =>
-      Effect.logWarning("Could not read the threads of a zban issue.", cause).pipe(
-        Effect.as<ReadonlyArray<ZbanThreads.LinkedThread>>([]),
-      ),
+      Cause.hasInterrupts(cause)
+        ? Effect.interrupt
+        : Effect.logWarning("Could not read the threads of a zban issue.", cause).pipe(
+            Effect.as<ReadonlyArray<ZbanThreads.LinkedThread>>([]),
+          ),
     ),
   );
 
   return ZbanThreads.ZbanThreads.of({ linkedTo });
 });
 
-export const layer = Layer.effect(ZbanThreads.ZbanThreads, make);
+export const layer = Layer.effect(ZbanThreads.ZbanThreads, make).pipe(
+  Layer.provide(ProjectionStore.layer),
+);
