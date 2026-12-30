@@ -1,10 +1,11 @@
 ---
 title: Show a linked issue as its worktree has it, before the merge
-status: todo
+status: done
 type: feature
 parent: t3f-46b71s
 discovered_from: t3f-hax4cy
 created_at: 2026-12-30T00:25:23Z
+closed_at: 2026-12-30T17:25:20Z
 ---
 
 The issue panel reads the project folder's copy of an issue whenever that folder has one. Work happens in worktrees, so a status, a ticked task or a summary stays hidden until the merge. The owner wants to see it while the work runs.
@@ -62,9 +63,39 @@ Assignees is empty once an issue is closed. With this change an agent's `done` s
 
 ADR-5 says that the project folder wins and rejects reading a thread's own worktree. REQ-ZBAN-ACTIVITY says that a status changed in a worktree shows only after the merge. Revise both first.
 
-- [ ] Prototype the choice of the copy, and time the panel and the list on a project with about 200 worktrees and 700 issues
-- [ ] Revise ADR-5, REQ-ZBAN-ISSUES and REQ-ZBAN-ACTIVITY
-- [ ] The panel, the linked-thread status and the list show a worktree's newer copy, committed or not, or the list's exception is documented with its measured time
-- [ ] An issue missing in the project folder uses the same choice
-- [ ] Assignees names running threads until the project folder's copy is closed
-- [ ] Tests cover each case in the table on real git repositories
+- [x] Prototype the choice of the copy, and time the panel and the list on a project with about 200 worktrees and 700 issues
+- [x] Revise ADR-5, REQ-ZBAN-ISSUES and REQ-ZBAN-ACTIVITY
+- [x] The panel, the linked-thread status and the list show a worktree's newer copy, committed or not, or the list's exception is documented with its measured time
+- [x] An issue missing in the project folder uses the same choice
+- [x] Assignees names running threads until the project folder's copy is closed
+- [x] Tests cover each case in the table on real git repositories
+
+## Summary of Changes
+
+Implemented one shared git-history copy choice across `getIssue`, `getIssueSummaries`, and `listIssues`, keeping `Assignees` populated for running linked threads until the project folder copy is closed.
+
+### Prototype measurements (2026-12-30, 5 runs each, throwaway script removed)
+
+- `convesoft/bor` (193 worktrees, 109 issues): panel 11.0 ms median (10.9 to 11.7 ms); list with 109 linked issues x 5 worktrees 32.0 ms median (30.7 to 34.2 ms).
+- `convesoft/mara` (42 worktrees, 696 issues): panel 14.9 ms median (13.8 to 17.3 ms); list with 50 linked issues x 3 worktrees 41.5 ms median vs 33.9 ms baseline `zban list`; worst-case all 696 issues x 3 worktrees 263.8 ms median (limiter: 38 distinct HEAD `git log` calls).
+- SQLite linked-worktrees query on the 7.7 GB real database: 0.36 ms median, walking `orchestration_v2_projection_threads_issues_idx`.
+- Decision: `listIssues` uses the same copy choice with no exception.
+
+### Proof and checks
+
+- `dev test` on all 5 zban test files (`copyChoice.test.ts`, `issueActivity.test.ts`, `ZbanIssueTracker.test.ts`, `ZbanProjectsLive.test.ts`, `ZbanThreadsLive.test.ts`): 5 files, 33 tests passed.
+- `dev checks` on `3180eac127a`: passed (format, 0 lint/type errors across 9,768 files, knip, graphql, i18n, astro, 6 test files / 35 tests, `zban check`, `mara project validate`).
+- `dev build`: passed (6/6 desktop, server, and web targets).
+- Mara revision comparison (`5700568471b..cd8b1e3ac8d`): `verification-changes` and `test-changes` both complete with zero lost checks or tests.
+- Live stack check against a disposable SQLite copy of real T3 data: `t3f-7mzxee` (`todo` in project folder, `in-progress` in this worktree) resolved to `in-progress` across `getIssue`, `getIssueSummaries`, and `listIssues`; `bor` (193 worktrees) `listIssues` ran in 77.3 ms.
+- Independent thermos review (Codex `gpt-6.3-astra` high + Claude `claude-fable-5-2` medium): all security/correctness and code-quality findings resolved; final head `3180eac127a` approved with zero remaining findings.
+
+### Tried and ruled out
+
+- Per-worktree `git rev-parse HEAD` and per-(worktree, key) `git log`: replaced by single `git worktree list --porcelain -z` layout plus `git log` batched per distinct HEAD commit.
+- Spawning `git` inside `packages/issue-tracker-zban`: kept all git execution behind `ZbanProjects` (`GitVcsDriver`) so `IssueTrackerRegistry.ts` stays untouched.
+- Hardcoding SHA-1 only: added SHA-256 detection from git history SHAs so SHA-256 repositories resolve by history too.
+
+### Mara IDs touched
+
+ADR-5, REQ-ZBAN-ISSUES, REQ-ZBAN-ACTIVITY

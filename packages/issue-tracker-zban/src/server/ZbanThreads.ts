@@ -11,6 +11,8 @@ export interface LinkedThread {
   readonly role: string | null;
   /** How its latest run stands, or null before the first. */
   readonly run: "active" | "completed" | "failed" | "stopped" | null;
+  /** The thread's worktree folder when it works outside the project root, or null. */
+  readonly worktreePath: string | null;
 }
 
 /** The threads that issues are linked to. The server reads them from its own database. */
@@ -22,5 +24,14 @@ export class ZbanThreads extends Context.Service<
       readonly scope: string;
       readonly key: string;
     }) => Effect.Effect<ReadonlyArray<LinkedThread>>;
+    /**
+     * Distinct non-null worktree folders of non-sideChat threads linked to zban issues in `scope`,
+     * keyed by lowercase issue key. When `keys` is given, narrows to those lowercase keys.
+     * Empty map if they cannot be read.
+     */
+    readonly linkedWorktrees: (input: {
+      readonly scope: string;
+      readonly keys?: ReadonlyArray<string>;
+    }) => Effect.Effect<ReadonlyMap<string, ReadonlyArray<string>>>;
   }
 >()("@t3tools/issue-tracker-zban/server/ZbanThreads") {}

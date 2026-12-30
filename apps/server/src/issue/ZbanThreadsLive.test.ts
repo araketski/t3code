@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import { MessageId, NodeId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ThreadIssueLink } from "@t3tools/contracts/issue";
+import { IssueTrackerKind, type ThreadIssueLink } from "@t3tools/contracts/issue";
 import type {
   OrchestrationV2AppThread,
   OrchestrationV2Run,
@@ -104,7 +104,10 @@ it.effect("tells what each linked thread was asked to do, how it stands and whic
       "worker",
       "subagent",
       [{ status: "running" }, { status: "cancelled", startedAt: null, completedAt: now }],
-      { modelSelection: { instanceId: TEST_PROVIDER_INSTANCE_ID, model: "picked-for-later" } },
+      {
+        modelSelection: { instanceId: TEST_PROVIDER_INSTANCE_ID, model: "picked-for-later" },
+        worktreePath: "/work/app/.t3/worktrees/worker",
+      },
     );
     // A follow-up on another model names that model from the moment it starts.
     yield* addThread("reviewer", "subagent", [
@@ -147,9 +150,100 @@ it.effect("tells what each linked thread was asked to do, how it stands and whic
     });
 
     expect(threads.find(({ id }) => id === "reviewer")?.model).toBe("switched-to");
+    expect(threads.find(({ id }) => id === "worker")?.worktreePath).toBe(
+      "/work/app/.t3/worktrees/worker",
+    );
+    expect(threads.find(({ id }) => id === "lead")?.worktreePath).toBeNull();
 
     const sql = yield* SqlClient.SqlClient;
     yield* sql`DROP TABLE orchestration_v2_projection_messages`;
     expect(yield* linkedTo(issue)).toEqual([]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+// @mara verifies REQ-ZBAN-ISSUES
+it.effect("lists distinct linked thread worktree paths by lowercase issue key", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const { linkedWorktrees } = yield* ZbanThreads.ZbanThreads;
+    const now = DateTime.makeUnsafe("2026-12-01T00:00:00.000Z");
+    const link: ThreadIssueLink = {
+      tracker: ZBAN_KIND,
+      host: "zban",
+      scope: "/work/app",
+      key: "APP-K3X9MQ",
+      projectId: ProjectId.make("project-1"),
+      url: "zban:///work/app/app-k3x9mq",
+      source: "agent",
+      linkedAt: "2026-12-01T00:00:00.000Z",
+      displayKey: "app-k3x9mq",
+      title: "An issue",
+    };
+    const addThread = (name: string, overrides: Partial<OrchestrationV2AppThread> = {}) => {
+      const id = ThreadId.make(name);
+      return store.apply(
+        threadCreatedEvent(
+          `event:${name}`,
+          makeThread(id, now, {
+            issues: [link],
+            worktreePath: `/work/app/.t3/worktrees/${name}`,
+            ...overrides,
+          }),
+        ),
+      );
+    };
+
+    yield* addThread("shared");
+    yield* addThread("shared-again", {
+      worktreePath: "/work/app/.t3/worktrees/shared",
+      issues: [{ ...link, key: "app-k3x9mq", scope: "/WORK/APP" }],
+    });
+    yield* addThread("own");
+    yield* addThread("archived", { archivedAt: now });
+    yield* addThread("other-issue", {
+      issues: [{ ...link, key: "APP-ZZ9999" }],
+    });
+    yield* addThread("no-worktree", { worktreePath: null });
+    yield* addThread("root-only-issue", {
+      worktreePath: null,
+      issues: [{ ...link, key: "APP-ROOT01" }],
+    });
+    yield* addThread("deleted", { deletedAt: now });
+    yield* addThread("side-chat", {
+      lineage: {
+        parentThreadId: null,
+        relationshipToParent: null,
+        rootThreadId: ThreadId.make("side-chat"),
+        sideChat: true,
+      },
+    });
+    yield* addThread("other-scope", { issues: [{ ...link, scope: "/work/other" }] });
+    yield* addThread("other-tracker", {
+      issues: [{ ...link, tracker: IssueTrackerKind.make("linear") }],
+    });
+    yield* addThread("no-issue", { issues: [] });
+
+    const all = yield* linkedWorktrees({ scope: "/work/app" });
+    expect([...all.keys()].sort()).toEqual(["app-k3x9mq", "app-root01", "app-zz9999"]);
+    expect([...(all.get("app-k3x9mq") ?? [])].sort()).toEqual([
+      "/work/app/.t3/worktrees/archived",
+      "/work/app/.t3/worktrees/own",
+      "/work/app/.t3/worktrees/shared",
+    ]);
+    expect(all.get("app-root01")).toEqual([]);
+    expect(all.get("app-zz9999")).toEqual(["/work/app/.t3/worktrees/other-issue"]);
+
+    const filtered = yield* linkedWorktrees({
+      scope: "/work/app",
+      keys: [" APP-ZZ9999 "],
+    });
+    expect([...filtered]).toEqual([["app-zz9999", ["/work/app/.t3/worktrees/other-issue"]]]);
+    expect((yield* linkedWorktrees({ scope: "/work/app", keys: [] })).size).toBe(0);
+
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`DROP TABLE orchestration_v2_projection_threads`;
+    expect((yield* linkedWorktrees({ scope: "/work/app" })).size).toBe(0);
+    expect((yield* linkedWorktrees({ scope: "/work/app", keys: ["app-k3x9mq"] })).size).toBe(0);
+    expect((yield* linkedWorktrees({ scope: "/work/app", keys: [] })).size).toBe(0);
   }).pipe(Effect.provide(layerTest)),
 );

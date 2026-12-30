@@ -30,14 +30,19 @@ const agent = (name: string): IssueActor => ({ login: name, name: null, avatarUr
 
 // @mara implements REQ-ZBAN-ACTIVITY
 export function issueActivity(
-  issue: { readonly state: IssueState; readonly closedAt: string | null },
+  issue: {
+    readonly state: IssueState;
+    readonly closedAt: string | null;
+    readonly projectFolderClosed: boolean;
+  },
   threads: ReadonlyArray<LinkedThread>,
 ): {
   readonly assignees: ReadonlyArray<IssueActor>;
   readonly comments: ReadonlyArray<IssueComment>;
 } {
-  const open = issue.state.category === "open";
-  const running = open ? threads.filter(({ run }) => run === "active") : [];
+  const closed = issue.state.category === "closed";
+  const running =
+    closed && issue.projectFolderClosed ? [] : threads.filter(({ run }) => run === "active");
   const workers = running.filter(({ role }) => role === "implementation");
   const holders =
     workers.length > 0 ? workers : running.filter(({ role }) => ROLES.get(role) === undefined);
@@ -52,7 +57,7 @@ export function issueActivity(
         createdAt: thread.linkedAt,
         url: null,
       })),
-      ...(open || issue.closedAt === null
+      ...(!closed || issue.closedAt === null
         ? []
         : [
             {
