@@ -1,4 +1,4 @@
-// oxlint-disable effecttsgo/node-builtin-import -- Pure synchronous git blob hashing has no Effect runtime.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Pure synchronous git blob hashing has no Effect runtime.
 import * as NodeCrypto from "node:crypto";
 
 export interface IssueCopyCandidate {

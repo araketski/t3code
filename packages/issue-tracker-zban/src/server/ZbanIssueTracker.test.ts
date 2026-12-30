@@ -521,6 +521,24 @@ it.effect(
         search: "Archived",
         assignees: [],
       });
+
+      const closedFollowup = path.join(base, "closed-followup");
+      git(repo, ["worktree", "add", "--quiet", "-b", "closed-followup", closedFollowup]);
+      yield* writeText(
+        path.join(closedFollowup, ".zban", "archive", "app-aaaaaa.md"),
+        issue("Archived followup", "done", "bug"),
+      );
+      const closedFollowupTracker = yield* makeTestTracker(
+        repo,
+        new Map([["app-aaaaaa", [{ worktreePath: closedFollowup, run: "active" }]]]),
+      );
+      yield* assertCurrentCopy(closedFollowupTracker, repo, {
+        key: "app-aaaaaa",
+        title: "Archived followup",
+        state: "closed",
+        search: "Archived followup",
+        assignees: [],
+      });
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 

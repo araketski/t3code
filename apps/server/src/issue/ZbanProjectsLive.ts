@@ -105,13 +105,15 @@ const make = Effect.gen(function* () {
       }
 
       const realRoot = yield* fileSystem.realPath(input.root);
-      const entries: Array<{ worktree: string; head: string | null; realPath: string }> = [];
-      for (const worktree of worktrees) {
-        const realPath = yield* fileSystem
-          .realPath(worktree.worktree)
-          .pipe(Effect.orElseSucceed(() => null));
-        if (realPath !== null) entries.push({ ...worktree, realPath });
-      }
+      const entries = (yield* Effect.forEach(
+        worktrees,
+        (worktree) =>
+          fileSystem.realPath(worktree.worktree).pipe(
+            Effect.map((realPath) => ({ ...worktree, realPath })),
+            Effect.orElseSucceed(() => null),
+          ),
+        { concurrency: 16 },
+      )).filter((entry) => entry !== null);
       const own = entries
         .filter((entry) => isWithinRoot(path, realRoot, entry.realPath))
         .sort((a, b) => b.realPath.length - a.realPath.length)[0];
@@ -229,10 +231,15 @@ const make = Effect.gen(function* () {
 
             const blobs = new Map<string, Set<string>>();
             const tokens = logged.stdout.split("\0");
-            for (let index = 0; index + 1 < tokens.length; index += 2) {
+            for (let index = 0; index < tokens.length;) {
               const meta = tokens[index];
+              if (meta === undefined || !meta.startsWith(":")) {
+                index += 1;
+                continue;
+              }
               const filePath = tokens[index + 1];
-              if (meta === undefined || filePath === undefined || !meta.startsWith(":")) continue;
+              index += 2;
+              if (filePath === undefined) continue;
               const parts = meta.slice(1).split(" ");
               const oldSha = parts[2];
               const newSha = parts[3];

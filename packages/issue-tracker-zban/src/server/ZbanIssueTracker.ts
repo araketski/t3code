@@ -395,7 +395,10 @@ export const make = Effect.gen(function* () {
       }
       const winner = chooseCurrentCopy(candidates, historyForKey);
       if (winner !== null) {
-        chosen.set(key, { folder: winner.folder, inProjectFolder: winner.isProjectFolder });
+        chosen.set(key, {
+          folder: winner.folder,
+          inProjectFolder: candidates.some((candidate) => candidate.isProjectFolder),
+        });
       }
     }
     return chosen;
@@ -470,11 +473,9 @@ export const make = Effect.gen(function* () {
         linkedKeys.length === 0
           ? new Map()
           : yield* chooseFolders(input.scope, linkedKeys, linkedMap);
-      const overriddenKeys = new Set<string>();
       const overridesByFolder = new Map<string, string[]>();
       for (const [linkedKey, choice] of chosenLinked) {
         if (choice.folder === input.scope) continue;
-        overriddenKeys.add(linkedKey);
         const held = overridesByFolder.get(choice.folder);
         if (held === undefined) overridesByFolder.set(choice.folder, [linkedKey]);
         else held.push(linkedKey);
@@ -488,22 +489,31 @@ export const make = Effect.gen(function* () {
               ? (at) => listIssues({ ...at, status, search }).then(({ issues }) => issues)
               : (at) => getIssues({ ...at, keys: held }).then(({ issues }) => issues);
             const issues = yield* run("listIssues", folder, readOverlay).pipe(
-              Effect.orElseSucceed((): ReadonlyArray<IssueSummary> => []),
+              Effect.orElseSucceed((): ReadonlyArray<IssueSummary> | null => null),
             );
+            if (issues === null) return null;
             const kept = search
-              ? issues.filter((issue) => heldSet.has(issue.id))
+              ? issues.filter((issue) => heldSet.has(issue.id.toLowerCase()))
               : issues.filter((issue) => input.state === "all" || issue.state === input.state);
-            return kept.map((issue) => toSummary(input.scope, issue));
+            return { held, summaries: kept.map((issue) => toSummary(input.scope, issue)) };
           }),
         { concurrency: 4 },
       );
+      const succeededOverrides = new Set<string>();
+      for (const overlay of overlays) {
+        if (overlay === null) continue;
+        for (const heldKey of overlay.held) succeededOverrides.add(heldKey);
+      }
       const found = new Map<string, TrackerIssueSummary>();
       for (const issue of matching.issues) {
-        if (overriddenKeys.has(issue.id.toLowerCase())) continue;
+        if (succeededOverrides.has(issue.id.toLowerCase())) continue;
         const summary = toSummary(input.scope, issue);
         found.set(summary.key, summary);
       }
-      for (const issue of overlays.flat()) found.set(issue.key, issue);
+      for (const overlay of overlays) {
+        if (overlay === null) continue;
+        for (const issue of overlay.summaries) found.set(issue.key, issue);
+      }
       // zban searches titles and bodies, never keys.
       if (key !== undefined && isIssueKey(key)) {
         const named = yield* summariesOf("listIssues", input.scope, [key]);
