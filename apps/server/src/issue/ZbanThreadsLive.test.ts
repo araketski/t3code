@@ -1,0 +1,155 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import { expect, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
+import { MessageId, NodeId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ThreadIssueLink } from "@t3tools/contracts/issue";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2Run,
+} from "@t3tools/contracts/orchestrationV2";
+import * as ZbanThreads from "@t3tools/issue-tracker-zban/server/ZbanThreads";
+import { ZBAN_KIND } from "@t3tools/issue-tracker-zban/shared/zban";
+
+import {
+  makeMessage,
+  makeNode,
+  makeRun,
+  makeThread,
+  messageUpdatedEvent,
+  nodeUpdatedEvent,
+  runEvent,
+  TEST_PROVIDER_INSTANCE_ID,
+  threadCreatedEvent,
+} from "../../testkit/PersistenceFixtures.ts";
+import { taskPrompt } from "../mcp/delegatedTaskModes.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ZbanThreadsLive from "./ZbanThreadsLive.ts";
+
+const layerTest = Layer.merge(ZbanThreadsLive.layer, ProjectionStore.layer).pipe(
+  Layer.provide(NodeCrypto.layerDigest),
+  Layer.provideMerge(SqlitePersistence.layerMemory),
+);
+
+// @mara verifies REQ-ZBAN-ACTIVITY
+it.effect("tells what each linked thread was asked to do, how it stands and which model ran", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const { linkedTo } = yield* ZbanThreads.ZbanThreads;
+    const now = DateTime.makeUnsafe("2026-12-01T00:00:00.000Z");
+    const link: ThreadIssueLink = {
+      tracker: ZBAN_KIND,
+      host: "zban",
+      scope: "/work/app",
+      key: "APP-K3X9MQ",
+      projectId: ProjectId.make("project-1"),
+      url: "zban:///work/app/app-k3x9mq",
+      source: "agent",
+      linkedAt: "2026-12-01T00:00:00.000Z",
+      displayKey: "app-k3x9mq",
+      title: "An issue",
+    };
+    const lead = ThreadId.make("lead");
+    const addThread = (
+      name: string,
+      relationshipToParent: "subagent" | "fork" | null,
+      runs: ReadonlyArray<Partial<OrchestrationV2Run>>,
+      overrides: Partial<OrchestrationV2AppThread> = {},
+    ) =>
+      Effect.gen(function* () {
+        const id = ThreadId.make(name);
+        yield* store.apply(
+          threadCreatedEvent(
+            `event:${name}`,
+            makeThread(id, now, {
+              issues: [link],
+              lineage: {
+                parentThreadId: relationshipToParent === null ? null : lead,
+                relationshipToParent,
+                rootThreadId: lead,
+              },
+              ...overrides,
+            }),
+          ),
+        );
+        for (const [index, run] of runs.entries())
+          yield* store.apply(
+            runEvent(
+              `event:${name}:${index}`,
+              "run.created",
+              makeRun(id, RunId.make(`${name}:${index}`), now, { ordinal: index + 1, ...run }),
+            ),
+          );
+      });
+    const say = (thread: string, id: string, text: string, at = now) =>
+      store.apply(
+        messageUpdatedEvent(
+          `event:message:${id}`,
+          makeMessage(ThreadId.make(thread), MessageId.make(id), at, {
+            role: "user",
+            createdBy: "agent",
+            text,
+            createdAt: at,
+          }),
+        ),
+      );
+
+    // A held message starts nothing until the user sends it.
+    yield* addThread("lead", null, [{}, { status: "queued", queueHeld: true }]);
+    // A follow-up cancelled before it started leaves the run before it working.
+    yield* addThread(
+      "worker",
+      "subagent",
+      [{ status: "running" }, { status: "cancelled", startedAt: null, completedAt: now }],
+      { modelSelection: { instanceId: TEST_PROVIDER_INSTANCE_ID, model: "picked-for-later" } },
+    );
+    // A follow-up on another model names that model from the moment it starts.
+    yield* addThread("reviewer", "subagent", [
+      {},
+      {
+        status: "starting",
+        modelSelection: { instanceId: TEST_PROVIDER_INSTANCE_ID, model: "switched-to" },
+      },
+    ]);
+    yield* addThread("tester", "subagent", [{ status: "failed" }], { archivedAt: now });
+    yield* addThread("fork", "fork", [{ status: "interrupted" }]);
+    yield* addThread("native", "subagent", [], { creationSource: "provider" });
+    yield* store.apply(
+      nodeUpdatedEvent(
+        "event:native:root",
+        makeNode(ThreadId.make("native"), NodeId.make("native-root"), now, { kind: "root_turn" }),
+      ),
+    );
+    yield* addThread("elsewhere", null, [], { issues: [{ ...link, scope: "/work/other" }] });
+    yield* say("worker", "1", taskPrompt({ role: "implementation", task: "Do it" }));
+    yield* say("reviewer", "2", taskPrompt({ role: "review", task: "Compare worker with fork" }));
+    yield* say("tester", "3", taskPrompt({ role: "test", task: "Test it" }));
+    // Only the first message says what a thread was made for.
+    const later = DateTime.add(now, { minutes: 1 });
+    yield* say("worker", "0", taskPrompt({ role: "review", task: "Now review" }), later);
+
+    const issue = { scope: "/work/app", key: "app-k3x9mq" };
+    const threads = yield* linkedTo(issue);
+    expect(threads.map(({ id, role, run }) => [id, role, run]).sort()).toEqual([
+      ["fork", null, "stopped"],
+      ["lead", null, "completed"],
+      ["native", null, "active"],
+      ["reviewer", "review", "active"],
+      ["tester", "test", "failed"],
+      ["worker", "implementation", "active"],
+    ]);
+    expect(threads.find(({ id }) => id === "worker")).toMatchObject({
+      model: "gpt-5.4",
+      linkedAt: link.linkedAt,
+    });
+
+    expect(threads.find(({ id }) => id === "reviewer")?.model).toBe("switched-to");
+
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`DROP TABLE orchestration_v2_projection_messages`;
+    expect(yield* linkedTo(issue)).toEqual([]);
+  }).pipe(Effect.provide(layerTest)),
+);
