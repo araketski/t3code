@@ -15,6 +15,7 @@ import {
 import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
 import * as IssueTrackerHostLive from "./IssueTrackerHostLive.ts";
 import * as ZbanProjectsLive from "./ZbanProjectsLive.ts";
+import * as ZbanThreadsLive from "./ZbanThreadsLive.ts";
 
 export class IssueTrackerRegistry extends Context.Service<
   IssueTrackerRegistry,
@@ -83,6 +84,11 @@ const make = Effect.gen(function* () {
 
 export const layer = Layer.effect(IssueTrackerRegistry, make).pipe(
   Layer.provide(
-    Layer.mergeAll(BuiltInDrivers.layer, IssueTrackerHostLive.layer, ZbanProjectsLive.layer),
+    Layer.mergeAll(
+      BuiltInDrivers.layer,
+      IssueTrackerHostLive.layer,
+      ZbanProjectsLive.layer,
+      ZbanThreadsLive.layer,
+    ),
   ),
 );

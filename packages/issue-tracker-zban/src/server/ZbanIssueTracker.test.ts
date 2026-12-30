@@ -3,9 +3,11 @@ import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 
 import * as ZbanIssueTracker from "./ZbanIssueTracker.ts";
 import * as ZbanProjects from "./ZbanProjects.ts";
+import * as ZbanThreads from "./ZbanThreads.ts";
 
 const issue = (title: string, status: string, tags: string) => `---
 title: ${title}
@@ -87,6 +89,22 @@ it.effect("reads the issues of T3 project folders, and of no other folder on the
           { title: "Lower", root: `${upper}/case` },
         ]),
       }),
+      Effect.provideService(ZbanThreads.ZbanThreads, {
+        linkedTo: ({ scope, key }) =>
+          Effect.succeed(
+            scope === root && key === "app-aaaaaa"
+              ? [
+                  {
+                    id: ThreadId.make("worker"),
+                    model: "claude-opus-5-6",
+                    linkedAt: "2026-12-01T10:00:00.000Z",
+                    role: "implementation",
+                    run: "active",
+                  },
+                ]
+              : [],
+          ),
+      }),
     );
     const at = (scope: string) => ({ cwd: scope, host: "zban", scope });
 
@@ -146,6 +164,11 @@ it.effect("reads the issues of T3 project folders, and of no other folder on the
     });
     expect(yield* Effect.flip(tracker.getIssue({ ...at(root), key: "APP-CCCCCC" }))).toMatchObject({
       reason: "not-found",
+    });
+
+    expect(yield* tracker.getIssue({ ...at(root), key: "APP-AAAAAA" })).toMatchObject({
+      assignees: [{ login: "Claude Opus 5.6" }],
+      comments: [{ id: "worker" }],
     });
 
     // An issue that only worktrees hold is found by key, and linked where the merge will put it.

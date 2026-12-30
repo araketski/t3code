@@ -5,6 +5,7 @@
   "exports": {
     "./shared/zban": "./src/shared/zban.ts",
     "./server/ZbanProjects": "./src/server/ZbanProjects.ts",
+    "./server/ZbanThreads": "./src/server/ZbanThreads.ts",
     "./server/driver": "./src/server/driver.ts"
   },
   "dependencies": {

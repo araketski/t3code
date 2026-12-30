@@ -18,6 +18,24 @@ In a chat message, a key in backticks opens the issue panel if the thread's proj
 
 ---
 
+<a id="01MB24ED8ZZMR5DB04FHP55CMM"></a>
+
+## The issue panel shows which threads work on a zban issue
+
+| Type           | Requirement                                            |
+| -------------- | ------------------------------------------------------ |
+| ID             | REQ-ZBAN-ACTIVITY                                      |
+| Status         | Accepted                                               |
+| Contributes to | [GOAL-1](decisions.mara.md#01MB1PGJSR2TDFYMB9ZQZM1D0J) |
+
+Activity holds one entry for each thread the issue is linked to, with a link that opens the thread, its model and the time of the link. A thread that a lead delegated with a role says what it does or did, such as "Working on it in" or "Reviewed in", and says so if its latest run failed or was stopped. "Reviewed" means that the review ended, not that it approved. Any other thread says "Linked from". A closed issue ends with an entry for the closing.
+
+Assignees names the models of the linked implementation threads that run now, or else those of linked threads without a role that run now. It names no reviewer, tester or researcher, and nobody once the issue is closed. An open issue counts whatever its status, because a status changed in a worktree shows only after the merge.
+
+T3 Code writes none of this to the issue. If it cannot read the threads, the issue opens without them. The entries are as fresh as the panel, which does not follow a running thread live.
+
+---
+
 <a id="01MB1QTEZD7DC6J7WQ8NMA35ZH"></a>
 
 ## The zban connection is the server's own disk
@@ -41,4 +59,6 @@ The tracker reads through the typed functions of `@convesoft/zban` and runs the 
 
 Non-goals: writing issues; turning zban off for a project that holds .zban/.
 
-Rejected: reading the thread's own worktree first (tracker calls name a project and no thread, so it needs changes to upstream's contracts, caches and clients); a folder path typed into the credential field (one fake secret per folder, hidden behind dots); a single scope that stands for the current project (the issue list reads each scope once, so two projects would show one project's issues); parsing `zban --json` here (zban owns its bindings); packing the zban program with the server (native files need edits to upstream's build scripts).
+A linked thread's role comes from the `delegate_task` call stored in the thread that delegated it, since T3 Code keeps the role nowhere else. If upstream changes that record, the entry says "Linked from".
+
+Rejected: an issue field on `delegate_task` (upstream edits and model-facing text); naming threads whose brief or messages mention the key (a guess, and some keys appear in hundreds of threads); reading the thread's own worktree first (tracker calls name a project and no thread, so it needs changes to upstream's contracts, caches and clients); a folder path typed into the credential field (one fake secret per folder, hidden behind dots); a single scope that stands for the current project (the issue list reads each scope once, so two projects would show one project's issues); parsing `zban --json` here (zban owns its bindings); packing the zban program with the server (native files need edits to upstream's build scripts).

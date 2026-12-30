@@ -1,6 +1,6 @@
 /**
  * zban as an issue tracker. A scope is the absolute path of a T3 project folder that holds
- * `.zban/`. zban names no people and keeps no comments, so those parts of an issue stay empty.
+ * `.zban/`. zban names no people and keeps no comments; T3's threads stand in for them.
  *
  * Issue keys are upper case here because the server upper-cases the keys agents pass; the display
  * key is zban's own spelling.
@@ -38,7 +38,9 @@ import {
 } from "@t3tools/source-control-core/server/IssueTracker";
 
 import { ZBAN_KIND } from "../shared/zban.ts";
+import { issueActivity } from "./issueActivity.ts";
 import * as ZbanProjects from "./ZbanProjects.ts";
+import * as ZbanThreads from "./ZbanThreads.ts";
 
 const HOST = "zban";
 
@@ -149,6 +151,7 @@ const positionOf = (issue: TrackerIssueSummary) => `${issue.createdAt} ${issue.d
 // @mara implements ADR-5
 export const make = Effect.gen(function* () {
   const projects = yield* ZbanProjects.ZbanProjects;
+  const threads = yield* ZbanThreads.ZbanThreads;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const viewer = (yield* HostProcess.Username) ?? HOST;
@@ -344,13 +347,14 @@ export const make = Effect.gen(function* () {
             ),
         ),
       );
+      const summary = toSummary(input.scope, issue);
       return {
-        ...toSummary(input.scope, issue),
+        ...summary,
+        ...issueActivity(summary, yield* threads.linkedTo({ scope: input.scope, key })),
         body: issue.body,
         viewer: null,
         viewerPermissions: READ_ONLY,
         states: [],
-        comments: [],
         commentsCursor: null,
         events: [],
         linkedPullRequests: [],
