@@ -18,5 +18,16 @@ export class ZbanProjects extends Context.Service<
       root: string,
       holds: (folder: string) => Effect.Effect<boolean>,
     ) => Effect.Effect<ReadonlyArray<string>>;
+    /**
+     * Git blob SHA-1s of `.zban/<key>.md` and `.zban/archive/<key>.md` in each folder's HEAD
+     * history, keyed by folder then lowercase key. Omits folders whose history could not be read.
+     */
+    readonly issueHistoryBlobs: (input: {
+      readonly root: string;
+      readonly requests: ReadonlyArray<{
+        readonly folder: string;
+        readonly keys: ReadonlyArray<string>;
+      }>;
+    }) => Effect.Effect<ReadonlyMap<string, ReadonlyMap<string, ReadonlySet<string>>>>;
   }
 >()("@t3tools/issue-tracker-zban/server/ZbanProjects") {}

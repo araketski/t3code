@@ -1,6 +1,6 @@
 ---
 title: Show a linked issue as its worktree has it, before the merge
-status: todo
+status: in-progress
 type: feature
 parent: t3f-46b71s
 discovered_from: t3f-hax4cy
@@ -62,8 +62,8 @@ Assignees is empty once an issue is closed. With this change an agent's `done` s
 
 ADR-5 says that the project folder wins and rejects reading a thread's own worktree. REQ-ZBAN-ACTIVITY says that a status changed in a worktree shows only after the merge. Revise both first.
 
-- [ ] Prototype the choice of the copy, and time the panel and the list on a project with about 200 worktrees and 700 issues
-- [ ] Revise ADR-5, REQ-ZBAN-ISSUES and REQ-ZBAN-ACTIVITY
+- [x] Prototype the choice of the copy, and time the panel and the list on a project with about 200 worktrees and 700 issues
+- [x] Revise ADR-5, REQ-ZBAN-ISSUES and REQ-ZBAN-ACTIVITY
 - [ ] The panel, the linked-thread status and the list show a worktree's newer copy, committed or not, or the list's exception is documented with its measured time
 - [ ] An issue missing in the project folder uses the same choice
 - [ ] Assignees names running threads until the project folder's copy is closed
