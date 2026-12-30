@@ -74,7 +74,7 @@ function escapeMarkdownTitle(text: string): string {
   return text
     .replace(/\s+/g, " ")
     .trim()
-    .replace(/[\\`*_[\]<>~]/g, "\\$&");
+    .replace(/[&\\`*_[\]<>~$]/g, (char) => `&#${char.charCodeAt(0)};`);
 }
 
 function formatRow(

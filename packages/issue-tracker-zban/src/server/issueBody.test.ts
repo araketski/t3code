@@ -173,7 +173,45 @@ it("collects own links from current and reverse links from reverseSource, dedupl
 });
 
 // @mara verifies REQ-ZBAN-ISSUES
-it("escapes Markdown and collapses whitespace in linked titles", () => {
+it("renders all seven relation groups in fixed order", () => {
+  const output = formatIssueBody({
+    scope: "/tmp/project",
+    issue: { body: "Body", type: "task", checklist: { checked: 0, total: 0 } },
+    relations: {
+      children: ["app-aaaaaa"],
+      parent: ["app-bbbbbb"],
+      blockedBy: ["app-cccccc"],
+      blocks: ["app-dddddd"],
+      related: ["app-eeeeee"],
+      discoveredFrom: ["app-ffffff"],
+      discovered: ["app-gggggg"],
+    },
+    linked: new Map([
+      ["app-aaaaaa", linkedIssue("app-aaaaaa", "Child", "todo", "open")],
+      ["app-bbbbbb", linkedIssue("app-bbbbbb", "Parent", "todo", "open")],
+      ["app-cccccc", linkedIssue("app-cccccc", "Blocked by", "todo", "open")],
+      ["app-dddddd", linkedIssue("app-dddddd", "Blocks", "todo", "open")],
+      ["app-eeeeee", linkedIssue("app-eeeeee", "Related", "todo", "open")],
+      ["app-ffffff", linkedIssue("app-ffffff", "Discovered from", "todo", "open")],
+      ["app-gggggg", linkedIssue("app-gggggg", "Discovered", "todo", "open")],
+    ]),
+  });
+
+  const positions = [
+    "**Children** (0 of 1 closed)",
+    "**Parent**",
+    "**Blocked by**",
+    "**Blocks**",
+    "**Related**",
+    "**Discovered from**",
+    "**Discovered**",
+  ].map((heading) => output.indexOf(heading));
+  expect(positions.every((pos) => pos > 0)).toBe(true);
+  expect(positions).toEqual([...positions].toSorted((a, b) => a - b));
+});
+
+// @mara verifies REQ-ZBAN-ISSUES
+it("escapes Markdown, HTML entities, and math delimiters in linked titles", () => {
   const output = formatIssueBody({
     scope: "/tmp/project",
     issue: { body: "Body", type: "task", checklist: { checked: 0, total: 0 } },
@@ -181,12 +219,18 @@ it("escapes Markdown and collapses whitespace in linked titles", () => {
     linked: new Map([
       [
         "app-aaaaaa",
-        linkedIssue("app-aaaaaa", "Fix <Dialog>\nand **bold** _a_ [x] `code`", "todo", "open"),
+        linkedIssue(
+          "app-aaaaaa",
+          "Fix [web] <Dialog>\n&amp; **bold** _a_ ~s~ `code` $x$ \\(y\\)",
+          "todo",
+          "open",
+        ),
       ],
     ]),
   });
 
   expect(output).toContain(
-    "- [`app-aaaaaa`](<zban:///tmp/project/app-aaaaaa>) Fix \\<Dialog\\> and \\*\\*bold\\*\\* \\_a\\_ \\[x\\] \\`code\\` (`todo`)",
+    "- [`app-aaaaaa`](<zban:///tmp/project/app-aaaaaa>) Fix &#91;web&#93; &#60;Dialog&#62; &#38;amp; &#42;&#42;bold&#42;&#42; &#95;a&#95; &#126;s&#126; &#96;code&#96; &#36;x&#36; &#92;(y&#92;) (`todo`)",
   );
+  expect(output).not.toContain("\\[");
 });
