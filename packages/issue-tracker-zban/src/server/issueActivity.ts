@@ -94,15 +94,21 @@ export function issueActivity(
     const body = summarizeIssueCall(call, { scope, omitClosingStatus: isClosing });
     if (body === null) continue;
     threadsWithActivity.add(call.threadId);
+    const callMs = Date.parse(call.at);
+    // zban stores closed_at in whole seconds; clamp so clients sorting by createdAt keep Closed last.
+    const createdAt =
+      isClosing && issue.closedAt !== null && Number.isFinite(closedAtMs) && callMs > closedAtMs
+        ? issue.closedAt
+        : call.at;
     entries.push({
       comment: {
         id: `call:${call.id}`,
         author: authorForCall(call),
         body,
-        createdAt: call.at,
+        createdAt,
         url: null,
       },
-      sortAt: Date.parse(call.at),
+      sortAt: Date.parse(createdAt),
       order: 0,
     });
   }
@@ -118,8 +124,7 @@ export function issueActivity(
           createdAt: issue.closedAt,
           url: null,
         },
-        // zban stores closed_at in whole seconds while call.at keeps milliseconds.
-        sortAt: Math.max(closedAtMs, Date.parse(closingCall.at)),
+        sortAt: closedAtMs,
         order: 1,
       });
     } else {

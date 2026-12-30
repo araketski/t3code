@@ -4,7 +4,9 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import { issueUrl } from "@convesoft/zban";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 
+import type { IssueToolCall } from "./ZbanThreads.ts";
 import {
   commitAll,
   git,
@@ -349,5 +351,118 @@ it.effect("offers label candidates, filters by worktree labels, and keeps writes
       reason: "failed",
       detail: expect.stringContaining(`${other} is not a T3 project`),
     });
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+// @mara verifies REQ-ZBAN-ACTIVITY
+it.effect("shows recorded MCP calls in activity without altering file-backed fields", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const base = yield* fileSystem.realPath(
+      yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-zban-activity-calls-" }),
+    );
+    const repo = path.join(base, "repo");
+    yield* writeText(
+      path.join(repo, ".zban", "config.toml"),
+      'format_version = 1\nprefix = "app"\n',
+    );
+    yield* writeText(
+      path.join(repo, ".zban", "app-aaaaaa.md"),
+      issueFile({
+        title: "File title wins",
+        status: "todo",
+        body: "Original body.\n\n- [ ] Task one",
+      }),
+    );
+    git(repo, ["init", "-q"]);
+    commitAll(repo, "initial");
+
+    const emptyChanges = {
+      title: null,
+      status: null,
+      type: null,
+      priority: null,
+      parent: null,
+      noParent: false,
+      discoveredFrom: null,
+      noDiscoveredFrom: false,
+      addBlockedBy: [],
+      removeBlockedBy: [],
+      addRelated: [],
+      removeRelated: [],
+      addTag: [],
+      removeTag: [],
+      append: null,
+      body: null,
+      replaceOld: [],
+      replaceNew: [],
+      handoff: null,
+      noHandoff: false,
+    };
+    const leadId = ThreadId.make("app-aaaaaa-0");
+    const calls = new Map<string, ReadonlyArray<IssueToolCall>>([
+      [
+        "app-aaaaaa",
+        [
+          {
+            id: "call-1",
+            threadId: leadId,
+            model: "claude-opus-5-6",
+            at: "2026-12-01T10:01:00.000Z",
+            action: "create",
+            changes: { ...emptyChanges, title: "Ignored create title" },
+            outputClosedAt: null,
+          },
+          {
+            id: "call-2",
+            threadId: leadId,
+            model: "gpt-6.3-astra",
+            at: "2026-12-01T10:05:00.000Z",
+            action: "update",
+            changes: {
+              ...emptyChanges,
+              title: "Stale call title",
+              status: "done",
+              replaceOld: ["- [ ] Task one"],
+              replaceNew: ["- [x] Task one"],
+            },
+            outputClosedAt: "2026-12-01T10:05:00Z",
+          },
+        ],
+      ],
+    ]);
+    const links = new Map<string, ReadonlyArray<TestLink>>([
+      ["app-aaaaaa", [{ worktreePath: null, role: null, run: "active", model: "claude-opus-5-6" }]],
+    ]);
+    const tracker = yield* makeTestTracker(repo, links, "", calls);
+    const detail = yield* tracker.getIssue({
+      cwd: repo,
+      host: "zban",
+      scope: repo,
+      key: "app-aaaaaa",
+    });
+
+    // File still governs title, status, task count, and assignees.
+    expect(detail.title).toBe("File title wins");
+    expect(detail.state).toMatchObject({ name: "todo", category: "open" });
+    expect(detail.body).toContain("**Tasks:** 0 of 1 task");
+    expect(detail.assignees.map(({ login }) => login)).toEqual(["Claude Opus 5.6"]);
+
+    // Activity shows the recorded calls and prunes the redundant plain link entry.
+    expect(
+      detail.comments.map(({ id, author, body }) => ({ id, author: author?.login, body })),
+    ).toEqual([
+      {
+        id: "call:call-1",
+        author: "Claude Opus 5.6",
+        body: "Created in <t3-thread://v1/app-aaaaaa-0>",
+      },
+      {
+        id: "call:call-2",
+        author: "GPT-6.3-Astra",
+        body: 'Ticked 1 task, renamed to "Stale call title", moved to done in <t3-thread://v1/app-aaaaaa-0>\n\n- Task one',
+      },
+    ]);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

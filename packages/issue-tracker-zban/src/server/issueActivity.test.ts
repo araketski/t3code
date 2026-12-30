@@ -235,7 +235,7 @@ it("sorts a combined closing call's changes just before the closed entry", () =>
     {
       id: "call:close-combined",
       body: "Ticked 1 task in <t3-thread://v1/worker>\n\n- Ship it",
-      createdAt: "2026-12-02T10:00:00.800Z",
+      createdAt: closedAt,
     },
     {
       id: "closed",
@@ -243,6 +243,11 @@ it("sorts a combined closing call's changes just before the closed entry", () =>
       createdAt: closedAt,
     },
   ]);
+  expect(
+    [...activity.comments]
+      .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
+      .map(({ id }) => id),
+  ).toEqual(["worker", "call:close-combined", "closed"]);
 });
 
 // @mara verifies REQ-ZBAN-ACTIVITY
