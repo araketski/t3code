@@ -7,6 +7,7 @@
     "./server/ZbanProjects": "./src/server/ZbanProjects.ts",
     "./server/ZbanThreads": "./src/server/ZbanThreads.ts",
     "./server/copyChoice": "./src/server/copyChoice.ts",
+    "./server/issueChanges": "./src/server/issueChanges.ts",
     "./server/driver": "./src/server/driver.ts"
   },
   "dependencies": {
