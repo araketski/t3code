@@ -7,6 +7,7 @@ import {
   gitBlobHash,
   issueHistoryLogArgs,
   issueUpdateTimesLogArgs,
+  mergeIssueUpdateTimes,
   parseDirtyIssuePaths,
   parseIssueHistoryBlobs,
   parseIssueUpdateTimes,
@@ -263,6 +264,7 @@ it("parses issue update times across archive moves and subdirectories", () => {
   expect(issueUpdateTimesLogArgs("HEAD", "sub/.zban/")).toEqual([
     "--literal-pathspecs",
     "log",
+    "--diff-merges=combined",
     "--format=tformat:%x1e%ct",
     "--diff-filter=AMCT",
     "--name-only",
@@ -326,4 +328,26 @@ it("parses dirty issue paths, skips deleted files and rename sources, and respec
     { key: "t3f-d-new", relativePath: "sub/.zban/t3f-d-new.md" },
     { key: "t3f-g", relativePath: "sub/.zban/archive/t3f-g.md" },
   ]);
+});
+
+// @mara verifies REQ-ZBAN-ISSUES
+it("merges committed and dirty update times with newest dirty mtime winning", () => {
+  const committed = new Map([
+    ["t3f-a", "2024-01-01T00:00:00.000Z"],
+    ["t3f-b", "2024-01-02T00:00:00.000Z"],
+  ]);
+  const merged = mergeIssueUpdateTimes(committed, [
+    { key: "t3f-b", mtimeMs: 1704412800000 }, // 2024-01-05
+    { key: "t3f-b", mtimeMs: 1704326400000 }, // 2024-01-04 (older dirty entry must not overwrite newer)
+    { key: "t3f-c", mtimeMs: 1704240000000 }, // 2024-01-03 (untracked dirty issue)
+  ]);
+  expect(merged).toEqual(
+    new Map([
+      ["t3f-a", "2024-01-01T00:00:00.000Z"],
+      ["t3f-b", "2024-01-05T00:00:00.000Z"],
+      ["t3f-c", "2024-01-03T00:00:00.000Z"],
+    ]),
+  );
+  // Original committed map is not mutated.
+  expect(committed.get("t3f-b")).toBe("2024-01-02T00:00:00.000Z");
 });

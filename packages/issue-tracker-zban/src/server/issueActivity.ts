@@ -83,7 +83,7 @@ export function issueLinkedPullRequests(
     const candidates =
       thread.issueCount <= 1 ? thread.pullRequests : thread.pullRequests.filter(mentionsKey);
     for (const pr of candidates) {
-      const id = `${pr.repository.toLowerCase()}#${pr.number}`;
+      const id = pr.key;
       const existing = deduped.get(id);
       if (existing === undefined || isBetterSnapshot(pr, existing)) deduped.set(id, pr);
     }
@@ -94,7 +94,7 @@ export function issueLinkedPullRequests(
       (a, b) =>
         Date.parse(b.linkedAt) - Date.parse(a.linkedAt) ||
         b.number - a.number ||
-        a.repository.localeCompare(b.repository),
+        a.key.localeCompare(b.key),
     )
     .slice(0, MAX_LINKED_PULL_REQUESTS)
     .map((pr) => ({

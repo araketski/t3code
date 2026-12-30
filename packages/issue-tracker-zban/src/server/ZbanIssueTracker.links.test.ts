@@ -625,6 +625,7 @@ it.effect(
         state: "open" | "closed" | "merged",
         linkedAt: string,
       ): LinkedThreadPullRequest => ({
+        key: `github.com/araketski/t3code#${number}`,
         repository: "araketski/t3code",
         number,
         url: `https://github.com/araketski/t3code/pull/${number}`,

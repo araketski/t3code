@@ -28,18 +28,22 @@ const thread = (
 const pullRequest = (
   number: number,
   overrides: Partial<LinkedThreadPullRequest> = {},
-): LinkedThreadPullRequest => ({
-  repository: "araketski/t3code",
-  number,
-  url: `https://github.com/araketski/t3code/pull/${number}`,
-  title: `Pull request ${number}`,
-  headBranch: `fix/${number}`,
-  state: "open",
-  isDraft: false,
-  linkedAt: "2026-12-01T10:00:00.000Z",
-  syncedAt: "2026-12-01T10:00:00.000Z",
-  ...overrides,
-});
+): LinkedThreadPullRequest => {
+  const repository = overrides.repository ?? "araketski/t3code";
+  return {
+    key: `github.com/${repository.toLowerCase()}#${number}`,
+    repository,
+    number,
+    url: `https://github.com/araketski/t3code/pull/${number}`,
+    title: `Pull request ${number}`,
+    headBranch: `fix/${number}`,
+    state: "open",
+    isDraft: false,
+    linkedAt: "2026-12-01T10:00:00.000Z",
+    syncedAt: "2026-12-01T10:00:00.000Z",
+    ...overrides,
+  };
+};
 
 const noChanges: IssueToolChanges = {
   title: null,
@@ -751,4 +755,29 @@ it("orders linked pull requests by newest linkedAt and caps the list at 50", () 
   expect(result.map(({ number }) => number)).toEqual(
     Array.from({ length: 50 }, (_, index) => 55 - index),
   );
+});
+
+// @mara verifies REQ-ZBAN-ACTIVITY
+it("keeps pull requests with the same repository and number on distinct hosts separate", () => {
+  const githubPr = pullRequest(3, {
+    key: "github.com/org/repo#3",
+    repository: "org/repo",
+    url: "https://github.com/org/repo/pull/3",
+    title: "GitHub PR 3",
+    linkedAt: "2026-12-02T10:00:00.000Z",
+  });
+  const gitlabMr = pullRequest(3, {
+    key: "gitlab.com/org/repo#3",
+    repository: "org/repo",
+    url: "https://gitlab.com/org/repo/-/merge_requests/3",
+    title: "GitLab MR 3",
+    linkedAt: "2026-12-01T10:00:00.000Z",
+  });
+  const result = issueLinkedPullRequests("APP-AAAAAA", [
+    { ...thread("worker", "implementation", "active"), pullRequests: [githubPr, gitlabMr] },
+  ]);
+  expect(result.map(({ title, url }) => ({ title, url }))).toEqual([
+    { title: "GitHub PR 3", url: "https://github.com/org/repo/pull/3" },
+    { title: "GitLab MR 3", url: "https://gitlab.com/org/repo/-/merge_requests/3" },
+  ]);
 });

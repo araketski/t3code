@@ -15,10 +15,10 @@ import {
   dirtyIssuePathsStatusArgs,
   issueHistoryLogArgs,
   issueUpdateTimesLogArgs,
+  mergeIssueUpdateTimes,
   parseDirtyIssuePaths,
   parseIssueHistoryBlobs,
   parseIssueUpdateTimes,
-  toIsoUtc,
 } from "./copyChoice.ts";
 import * as ZbanIssueTracker from "./ZbanIssueTracker.ts";
 import * as ZbanProjects from "./ZbanProjects.ts";
@@ -207,17 +207,21 @@ const testIssueUpdateTimes = (
       subpath === "" ? folder : folder.slice(0, folder.length - subpath.length - 1);
     const logOutput = runTestGit(worktreeRoot, issueUpdateTimesLogArgs("HEAD", zbanPrefix));
     const statusOutput = runTestGit(worktreeRoot, dirtyIssuePathsStatusArgs(zbanPrefix));
-    if (logOutput === null || statusOutput === null) continue;
-    const times = parseIssueUpdateTimes(logOutput, zbanPrefix);
-    for (const { key, relativePath } of parseDirtyIssuePaths(statusOutput, zbanPrefix)) {
-      try {
-        const file = NodePath.join(worktreeRoot, relativePath);
-        times.set(key, toIsoUtc(NodeFS.statSync(file).mtimeMs));
-      } catch {
-        // The file vanished after status; keep its commit time.
+    if (logOutput === null && statusOutput === null) continue;
+    const committed: ReadonlyMap<string, string> =
+      logOutput === null ? new Map() : parseIssueUpdateTimes(logOutput, zbanPrefix);
+    const dirty: Array<{ readonly key: string; readonly mtimeMs: number }> = [];
+    if (statusOutput !== null) {
+      for (const { key, relativePath } of parseDirtyIssuePaths(statusOutput, zbanPrefix)) {
+        try {
+          const file = NodePath.join(worktreeRoot, relativePath);
+          dirty.push({ key, mtimeMs: NodeFS.statSync(file).mtimeMs });
+        } catch {
+          // The file vanished after status; keep its commit time.
+        }
       }
     }
-    result.set(folder, times);
+    result.set(folder, mergeIssueUpdateTimes(committed, dirty));
   }
   return result;
 };

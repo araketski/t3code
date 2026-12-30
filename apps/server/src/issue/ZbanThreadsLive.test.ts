@@ -276,6 +276,24 @@ it.effect("exposes linked thread pull requests and issue counts", () =>
               },
               stack: null,
             },
+            {
+              host: "gitlab.com",
+              repository: "araketski/t3code",
+              number: 20,
+              url: "https://gitlab.com/araketski/t3code/-/merge_requests/20",
+              source: "agent",
+              linkedAt: "2026-12-01T00:01:00.000Z",
+              snapshot: {
+                state: "open",
+                title: "GitLab mirror MR",
+                headBranch: "feat/gitlab-draft",
+                baseBranch: "main",
+                isDraft: false,
+                updatedAt: "2026-12-01T00:01:00.000Z",
+                syncedAt: "2026-12-01T00:07:00.000Z",
+              },
+              stack: null,
+            },
           ],
         }),
       ),
@@ -286,6 +304,7 @@ it.effect("exposes linked thread pull requests and issue counts", () =>
     expect(one?.issueCount).toBe(1);
     expect(one?.pullRequests).toEqual([
       {
+        key: "github.com/araketski/t3code#12",
         repository: "araketski/t3code",
         number: 12,
         url: "https://github.com/araketski/t3code/pull/12",
@@ -297,6 +316,7 @@ it.effect("exposes linked thread pull requests and issue counts", () =>
         syncedAt: "2026-12-01T00:05:00.000Z",
       },
       {
+        key: "github.com/araketski/t3code#13",
         repository: "araketski/t3code",
         number: 13,
         url: "https://github.com/araketski/t3code/pull/13",
@@ -313,6 +333,7 @@ it.effect("exposes linked thread pull requests and issue counts", () =>
     expect(two?.issueCount).toBe(2);
     expect(two?.pullRequests).toEqual([
       {
+        key: "github.com/araketski/t3code#20",
         repository: "araketski/t3code",
         number: 20,
         url: "https://github.com/araketski/t3code/pull/20",
@@ -322,6 +343,18 @@ it.effect("exposes linked thread pull requests and issue counts", () =>
         isDraft: true,
         linkedAt: "2026-12-01T00:00:00.000Z",
         syncedAt: "2026-12-01T00:06:00.000Z",
+      },
+      {
+        key: "gitlab.com/araketski/t3code#20",
+        repository: "araketski/t3code",
+        number: 20,
+        url: "https://gitlab.com/araketski/t3code/-/merge_requests/20",
+        title: "GitLab mirror MR",
+        headBranch: "feat/gitlab-draft",
+        state: "open",
+        isDraft: false,
+        linkedAt: "2026-12-01T00:01:00.000Z",
+        syncedAt: "2026-12-01T00:07:00.000Z",
       },
     ]);
   }).pipe(Effect.provide(layerTest)),

@@ -72,6 +72,7 @@ export function issueUpdateTimesLogArgs(head: string, zbanPrefix: string): Reado
   return [
     "--literal-pathspecs",
     "log",
+    "--diff-merges=combined",
     "--format=tformat:%x1e%ct",
     "--diff-filter=AMCT",
     "--name-only",
@@ -143,6 +144,22 @@ export function parseDirtyIssuePaths(
     if (key !== null) paths.push({ key, relativePath: filePath });
   }
   return paths;
+}
+
+// @mara implements REQ-ZBAN-ISSUES
+export function mergeIssueUpdateTimes(
+  committed: ReadonlyMap<string, string>,
+  dirty: ReadonlyArray<{ readonly key: string; readonly mtimeMs: number }>,
+): Map<string, string> {
+  const times = new Map<string, string>(committed);
+  const dirtyTimes = new Map<string, string>();
+  for (const { key, mtimeMs } of dirty) {
+    const iso = toIsoUtc(mtimeMs);
+    const previous = dirtyTimes.get(key);
+    if (previous === undefined || iso > previous) dirtyTimes.set(key, iso);
+  }
+  for (const [key, iso] of dirtyTimes) times.set(key, iso);
+  return times;
 }
 
 export function parseIssueHistoryBlobs(

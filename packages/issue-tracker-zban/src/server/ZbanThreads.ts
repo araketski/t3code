@@ -5,6 +5,8 @@ import type { PullRequestState } from "@t3tools/contracts/pullRequest";
 
 /** A pull request linked to one of an issue's linked T3 threads. */
 export interface LinkedThreadPullRequest {
+  /** Canonical host-aware identity (e.g. `github.com/owner/repo#12`). */
+  readonly key: string;
   readonly repository: string;
   readonly number: number;
   readonly url: string;

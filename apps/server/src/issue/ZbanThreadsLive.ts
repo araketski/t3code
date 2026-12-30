@@ -17,6 +17,7 @@ import { ZBAN_KIND } from "@t3tools/issue-tracker-zban/shared/zban";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import { threadPullRequestKeyOf } from "../sourceControl/threadPullRequests.ts";
 import { listLinkedIssueThreads } from "./linkedThreads.ts";
 
 const decodeWork = Schema.decodeUnknownEffect(
@@ -126,6 +127,7 @@ const make = Effect.gen(function* () {
             ? []
             : [
                 {
+                  key: threadPullRequestKeyOf(pr),
                   repository: pr.repository,
                   number: pr.number,
                   url: pr.url,

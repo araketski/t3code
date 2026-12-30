@@ -16,10 +16,10 @@ import {
   dirtyIssuePathsStatusArgs,
   issueHistoryLogArgs,
   issueUpdateTimesLogArgs,
+  mergeIssueUpdateTimes,
   parseDirtyIssuePaths,
   parseIssueHistoryBlobs,
   parseIssueUpdateTimes,
-  toIsoUtc,
 } from "@t3tools/issue-tracker-zban/server/copyChoice";
 import * as ZbanProjects from "@t3tools/issue-tracker-zban/server/ZbanProjects";
 import { ZBAN_KIND } from "@t3tools/issue-tracker-zban/shared/zban";
@@ -34,6 +34,18 @@ interface WorktreeEntry {
   readonly worktree: string;
   readonly realPath: string;
   readonly head: string | null;
+}
+
+type ClassifiedHead =
+  | { readonly kind: "unborn" }
+  | { readonly kind: "invalid" }
+  | { readonly kind: "sha"; readonly sha: string };
+
+function classifyHead(head: string | null): ClassifiedHead {
+  if (head === null || /^0+$/.test(head)) return { kind: "unborn" };
+  return /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(head)
+    ? { kind: "sha", sha: head }
+    : { kind: "invalid" };
 }
 
 // @mara implements REQ-ZBAN-ISSUES
@@ -208,12 +220,13 @@ const make = Effect.gen(function* () {
       for (const request of input.requests) {
         const entry = entriesByFolder.get(request.folder);
         if (entry === undefined) continue;
-        const { head } = entry;
-        if (head === null || /^0+$/.test(head)) {
+        const classified = classifyHead(entry.head);
+        if (classified.kind === "unborn") {
           result.set(request.folder, new Map());
           continue;
         }
-        if (!/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(head)) continue;
+        if (classified.kind === "invalid") continue;
+        const head = classified.sha;
         const keys = request.keys.map((key) => key.toLowerCase());
         let group = groups.get(head);
         if (group === undefined) {
@@ -272,10 +285,8 @@ const make = Effect.gen(function* () {
       const { own, zbanPrefix, verified } = state;
       const heads = new Set<string>();
       for (const { entry } of verified) {
-        const { head } = entry;
-        if (head !== null && !/^0+$/.test(head) && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(head)) {
-          heads.add(head);
-        }
+        const classified = classifyHead(entry.head);
+        if (classified.kind === "sha") heads.add(classified.sha);
       }
       const committedByHead = new Map<string, ReadonlyMap<string, string>>();
       yield* Effect.forEach(
@@ -302,9 +313,8 @@ const make = Effect.gen(function* () {
         verified,
         ({ folder, entry }) =>
           Effect.gen(function* () {
-            const times = new Map<string, string>(
-              entry.head !== null ? (committedByHead.get(entry.head) ?? []) : [],
-            );
+            const committed: ReadonlyMap<string, string> =
+              entry.head !== null ? (committedByHead.get(entry.head) ?? new Map()) : new Map();
             const status = yield* git
               .execute({
                 operation: "ZbanProjectsLive.dirtyIssuePaths",
@@ -314,8 +324,8 @@ const make = Effect.gen(function* () {
                 appendTruncationMarker: true,
               })
               .pipe(Effect.orElseSucceed(() => null));
+            const dirty: Array<{ readonly key: string; readonly mtimeMs: number }> = [];
             if (status !== null && !status.stdoutTruncated) {
-              const dirtyTimes = new Map<string, string>();
               yield* Effect.forEach(
                 parseDirtyIssuePaths(status.stdout, zbanPrefix),
                 ({ key, relativePath }) =>
@@ -324,15 +334,12 @@ const make = Effect.gen(function* () {
                       .stat(path.join(entry.worktree, relativePath))
                       .pipe(Effect.orElseSucceed(() => null));
                     if (info === null || !Option.isSome(info.mtime)) return;
-                    const iso = toIsoUtc(info.mtime.value.getTime());
-                    const previous = dirtyTimes.get(key);
-                    if (previous === undefined || iso > previous) dirtyTimes.set(key, iso);
+                    dirty.push({ key, mtimeMs: info.mtime.value.getTime() });
                   }),
                 { concurrency: 16 },
               );
-              for (const [key, iso] of dirtyTimes) times.set(key, iso);
             }
-            result.set(folder, times);
+            result.set(folder, mergeIssueUpdateTimes(committed, dirty));
           }),
         { concurrency: 8 },
       );
