@@ -54,9 +54,9 @@ Run one test file with `dev test -- <path>`. Upstream's rule stands: do not run 
 
 Delegation inherits global `AGENTS.md` with one override:
 
-| Child       | Provider and model                         | Reasoning level                                                  |
-| ----------- | ------------------------------------------ | ---------------------------------------------------------------- |
-| Fast worker | OpenCode `opencode-go/deepseek-v4.1-flash` | `high` (`low` for mechanical edits or lookups only, never `max`) |
+| Child       | Provider and model                         | Reasoning level                                       |
+| ----------- | ------------------------------------------ | ----------------------------------------------------- |
+| Fast worker | OpenCode `opencode-go/deepseek-v4.1-flash` | `high` (`low` for mechanical edits only, never `max`) |
 
 ## Repo invariants & sharp edges
 
