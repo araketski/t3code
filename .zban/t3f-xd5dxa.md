@@ -1,6 +1,6 @@
 ---
 title: Show pull requests and a true update time on zban issues
-status: todo
+status: in-progress
 type: feature
 parent: t3f-46b71s
 blocked_by:

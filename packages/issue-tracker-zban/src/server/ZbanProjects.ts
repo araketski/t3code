@@ -29,5 +29,14 @@ export class ZbanProjects extends Context.Service<
         readonly keys: ReadonlyArray<string>;
       }>;
     }) => Effect.Effect<ReadonlyMap<string, ReadonlyMap<string, ReadonlySet<string>>>>;
+    /**
+     * Last update UTC ISO timestamp for each `.zban/<key>.md` or `.zban/archive/<key>.md` in each
+     * verified folder: file mtime when modified or untracked, otherwise newest commit touching the
+     * issue in HEAD. Keyed by folder then lowercase key. Empty map outside git or on error.
+     */
+    readonly issueUpdateTimes: (input: {
+      readonly root: string;
+      readonly folders: ReadonlyArray<string>;
+    }) => Effect.Effect<ReadonlyMap<string, ReadonlyMap<string, string>>>;
   }
 >()("@t3tools/issue-tracker-zban/server/ZbanProjects") {}

@@ -127,6 +127,8 @@ const make = Effect.gen(function* () {
             linkedAt: link.linkedAt,
             run: runOf(shell),
             worktreePath: shell.worktreePath,
+            issueCount: shell.issues?.length ?? 0,
+            pullRequests: [],
           },
         ];
       });

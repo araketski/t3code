@@ -16,6 +16,8 @@ const thread = (
   run,
   linkedAt: "2026-12-01T10:00:00.000Z",
   worktreePath: null,
+  issueCount: 1,
+  pullRequests: [],
 });
 
 const noChanges: IssueToolChanges = {

@@ -238,9 +238,13 @@ const make = Effect.gen(function* () {
     ),
   );
 
+  const issueUpdateTimes: ZbanProjects.ZbanProjects["Service"]["issueUpdateTimes"] = () =>
+    Effect.succeed(new Map());
+
   return ZbanProjects.ZbanProjects.of({
     worktrees,
     issueHistoryBlobs,
+    issueUpdateTimes,
     list: projects.listShells().pipe(
       Effect.map((shells) =>
         shells.map(({ title, workspaceRoot }) => ({ title, root: workspaceRoot })),

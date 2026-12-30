@@ -192,6 +192,7 @@ const makeTestProjects = (repoRoot: string, subpath = "") => {
         readonly keys: ReadonlyArray<string>;
       }>;
     }) => Effect.sync(() => testIssueHistoryBlobs(input, subpath)),
+    issueUpdateTimes: () => Effect.succeed(new Map()),
   };
 };
 
@@ -210,6 +211,8 @@ const makeTestThreads = (
             role: link.role === undefined ? "implementation" : link.role,
             run: link.run ?? "active",
             worktreePath: link.worktreePath,
+            issueCount: 1,
+            pullRequests: [],
           }))
         : [],
     ),

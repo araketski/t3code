@@ -20,6 +20,8 @@ Below the issue description, T3 Code shows task progress (such as "3 of 5 tasks"
 
 The tracker returns the types, non-default priorities, and tags in use through listCandidates so the issue list filter menu offers zban labels. The issue panel renders no label editing control for read-only zban issues, and the server refuses label edits.
 
+Each issue's update time comes from its chosen current copy: the file's modification time when uncommitted (modified or untracked in git), otherwise the commit time of the latest commit that touched the issue file in that folder's HEAD history, falling back to the issue's creation time outside git or when history cannot be read. The issue list sorts newest first by update time (or by creation time when requested) with the display key as tie-breaker and UTC ISO cursors so pages neither repeat nor skip an issue.
+
 In a chat message, a key in backticks opens the issue panel if the thread's project reads that issue. So does a Markdown link to the zban:// address that link_issue returns, for a folder of any T3 project. Both stay plain text without such an issue, and no zban address reaches a browser.
 
 ---
@@ -45,6 +47,8 @@ A closed issue has one "Closed" entry at the closing time from the issue file. W
 Limits: edits made through the `zban` shell command, by hand, on another machine, or in threads not linked to the issue are absent; an entry can describe a change absent from the current copy (such as from an abandoned worktree); a link change appears only in the Activity of the issue modified by the call.
 
 Assignees names the models of the linked implementation threads that run now, or else those of linked threads without a role that run now. It names no reviewer, tester or researcher, and nobody once the project folder copy is closed and the current copy is closed. A worktree copy marked done before merge still names running threads until the project folder copy is closed.
+
+The issue panel lists pull requests linked to the issue's linked threads (excluding dismissed stack links), with their state and `closesIssue: false`. From a thread linked only to this issue, every linked pull request is included; from a thread linked to multiple issues, only pull requests whose title or head branch explicitly names this issue's key (case-insensitive, key-bounded) are included so pull requests from other issues on the same thread do not leak across issues. Duplicate pull requests across threads are merged preferring the freshest snapshot, and pull requests without a snapshot default to open with `#<number>` as title.
 
 T3 Code writes none of this to the issue. If it cannot read the threads or their stored calls, the issue opens without them. The entries are as fresh as the panel, which does not follow a running thread live.
 
