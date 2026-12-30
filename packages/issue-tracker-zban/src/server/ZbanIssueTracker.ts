@@ -230,22 +230,55 @@ export const make = Effect.gen(function* () {
       );
   });
 
+  const statIssueFile = (file: string) =>
+    fileSystem.stat(file).pipe(
+      Effect.map(
+        (stat) =>
+          ({
+            kind: "found",
+            mtimeMs: Option.match(stat.mtime, { onNone: () => 0, onSome: (at) => at.getTime() }),
+          }) as const,
+      ),
+      Effect.catch((error) =>
+        Effect.succeed(
+          error.reason._tag === "NotFound"
+            ? ({ kind: "missing" } as const)
+            : ({ kind: "unreadable" } as const),
+        ),
+      ),
+    );
+
   const inspectIssueFile = Effect.fn("ZbanIssueTracker.inspectIssueFile")(function* (
     folder: string,
     key: string,
   ): Effect.fn.Return<IssueFileInspection> {
     const active = path.join(folder, ".zban", `${key}.md`);
     const archived = path.join(folder, ".zban", "archive", `${key}.md`);
-    const [hasActive, hasArchived] = yield* Effect.all([fileExists(active), fileExists(archived)]);
-    if (!hasActive && !hasArchived) return { kind: "missing" };
-    if (hasActive && hasArchived) return { kind: "unreadable" };
-    const target = hasActive ? active : archived;
-    return yield* Effect.all([fileSystem.readFile(target), fileSystem.stat(target)]).pipe(
-      Effect.map(([bytes, stat]): IssueFileInspection => ({
+    const [activeStat, archivedStat] = yield* Effect.all([
+      statIssueFile(active),
+      statIssueFile(archived),
+    ]);
+    if (activeStat.kind === "unreadable" || archivedStat.kind === "unreadable") {
+      return { kind: "unreadable" };
+    }
+    if (activeStat.kind === "missing" && archivedStat.kind === "missing") {
+      return { kind: "missing" };
+    }
+    if (activeStat.kind === "found" && archivedStat.kind === "found") {
+      return { kind: "unreadable" };
+    }
+    const [target, mtimeMs] =
+      activeStat.kind === "found"
+        ? ([active, activeStat.mtimeMs] as const)
+        : archivedStat.kind === "found"
+          ? ([archived, archivedStat.mtimeMs] as const)
+          : ([archived, 0] as const);
+    return yield* fileSystem.readFile(target).pipe(
+      Effect.map((bytes): IssueFileInspection => ({
         kind: "file",
         bytes,
         sha1: gitBlobHash(bytes),
-        mtimeMs: Option.match(stat.mtime, { onNone: () => 0, onSome: (at) => at.getTime() }),
+        mtimeMs,
       })),
       // File exists on disk; keep it from being mistaken for missing and shadowed by a worktree.
       Effect.orElseSucceed((): IssueFileInspection => ({ kind: "unreadable" })),
@@ -305,8 +338,6 @@ export const make = Effect.gen(function* () {
                 realPathOf(worktreeRoot),
               ]);
               const matches =
-                wantedLinked.has(folder) ||
-                wantedLinked.has(worktreeRoot) ||
                 (realFolder !== null && wantedLinked.has(realFolder)) ||
                 (realRoot !== null && wantedLinked.has(realRoot));
               if (!matches) return false;
@@ -320,12 +351,7 @@ export const make = Effect.gen(function* () {
             const realFolder = realCache.get(folder) ?? folder;
             const realRoot = realCache.get(worktreeRoot) ?? worktreeRoot;
             for (const [key, paths] of linkedByKey) {
-              if (
-                paths.has(folder) ||
-                paths.has(realFolder) ||
-                paths.has(worktreeRoot) ||
-                paths.has(realRoot)
-              ) {
+              if (paths.has(realFolder) || paths.has(realRoot)) {
                 addEligible(key, folder);
               }
             }
@@ -482,6 +508,39 @@ export const make = Effect.gen(function* () {
     return chosen;
   });
 
+  const readFolderSummaries = Effect.fn("ZbanIssueTracker.readFolderSummaries")(function* (
+    operation: string,
+    scope: string,
+    folder: string,
+    held: ReadonlyArray<string>,
+    chosen: ReadonlyMap<string, ChosenFolder>,
+  ) {
+    const readScope = (fallbackKeys: ReadonlyArray<string>) =>
+      fallbackKeys.length === 0
+        ? Effect.succeed<ReadonlyArray<IssueSummary>>([])
+        : run(operation, scope, (at) => getIssues({ ...at, keys: fallbackKeys })).pipe(
+            Effect.map((page) => page.issues),
+          );
+    const inProject = (subset: ReadonlyArray<string>) =>
+      subset.filter((key) => chosen.get(key)?.inProjectFolder === true);
+    if (folder === scope) {
+      return yield* run(operation, scope, (at) => getIssues({ ...at, keys: held })).pipe(
+        Effect.map((page) => page.issues),
+      );
+    }
+    return yield* run(operation, folder, (at) => getIssues({ ...at, keys: held })).pipe(
+      Effect.flatMap(({ issues, warnings }) => {
+        const warned = warningIssueKeys(warnings);
+        const fallbackKeys = inProject(held.filter((key) => warned.has(key)));
+        return readScope(fallbackKeys).pipe(Effect.map((fallback) => [...issues, ...fallback]));
+      }),
+      Effect.catchIf(
+        ({ reason }) => reason !== "missing-tool",
+        () => readScope(inProject(held)),
+      ),
+    );
+  });
+
   const summariesOf = Effect.fn("ZbanIssueTracker.summariesOf")(function* (
     operation: string,
     scope: string,
@@ -500,20 +559,7 @@ export const make = Effect.gen(function* () {
     }
     const found = yield* Effect.forEach(
       groups,
-      ([folder, held]) =>
-        run(operation, folder, (at) => getIssues({ ...at, keys: held })).pipe(
-          Effect.flatMap(({ issues, warnings }) => {
-            if (folder === scope) return Effect.succeed(issues);
-            const warned = warningIssueKeys(warnings);
-            const fallbackKeys = held.filter(
-              (key) => warned.has(key) && chosen.get(key)?.inProjectFolder === true,
-            );
-            if (fallbackKeys.length === 0) return Effect.succeed(issues);
-            return run(operation, scope, (at) => getIssues({ ...at, keys: fallbackKeys })).pipe(
-              Effect.map((fallback) => [...issues, ...fallback.issues]),
-            );
-          }),
-        ),
+      ([folder, held]) => readFolderSummaries(operation, scope, folder, held, chosen),
       { concurrency: 4 },
     );
     return found.flat().map((issue) => toSummary(scope, issue));
@@ -609,20 +655,13 @@ export const make = Effect.gen(function* () {
         const resolved = chosenLinked.get(key);
         const named =
           resolved !== undefined
-            ? yield* run("listIssues", resolved.folder, (at) =>
-                getIssues({ ...at, keys: [key] }),
-              ).pipe(
-                Effect.flatMap(({ issues, warnings }) =>
-                  warningIssueKeys(warnings).has(key) &&
-                  resolved.folder !== input.scope &&
-                  resolved.inProjectFolder
-                    ? run("listIssues", input.scope, (at) =>
-                        getIssues({ ...at, keys: [key] }),
-                      ).pipe(Effect.map((fallback) => fallback.issues))
-                    : Effect.succeed(issues),
-                ),
-                Effect.map((issues) => issues.map((issue) => toSummary(input.scope, issue))),
-              )
+            ? (yield* readFolderSummaries(
+                "listIssues",
+                input.scope,
+                resolved.folder,
+                [key],
+                chosenLinked,
+              )).map((issue) => toSummary(input.scope, issue))
             : yield* summariesOf("listIssues", input.scope, [key]);
         for (const summary of named) {
           if (input.state === "all" || summary.state.category === input.state) {
@@ -671,10 +710,21 @@ export const make = Effect.gen(function* () {
           "Neither this project's .zban/ nor its worktrees have such an issue. It may exist only on a branch that is not checked out.",
         );
       }
-      const issue = yield* run("getIssue", choice.folder, (at) => getIssue({ ...at, key }));
+      const loaded = yield* run("getIssue", choice.folder, (at) => getIssue({ ...at, key })).pipe(
+        Effect.map((issue) => ({ issue, folder: choice.folder })),
+        Effect.catchIf(
+          ({ reason }) =>
+            reason !== "missing-tool" && choice.folder !== input.scope && choice.inProjectFolder,
+          () =>
+            run("getIssue", input.scope, (at) => getIssue({ ...at, key })).pipe(
+              Effect.map((issue) => ({ issue, folder: input.scope })),
+            ),
+        ),
+      );
+      const { issue } = loaded;
       const summary = toSummary(input.scope, issue);
       const projectFolderClosed =
-        choice.folder === input.scope
+        loaded.folder === input.scope
           ? summary.state.category === "closed"
           : !choice.inProjectFolder || summary.state.category === "open"
             ? false

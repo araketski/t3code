@@ -189,6 +189,7 @@ const make = Effect.gen(function* () {
           result.set(item.folder, new Map());
           continue;
         }
+        if (!/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(head)) continue;
         const keys = item.keys.map((key) => key.toLowerCase());
         let group = groups.get(head);
         if (group === undefined) {

@@ -823,18 +823,28 @@ it.effect(
         search: "Subdir updated",
       });
 
-      // 2. Unreadable project file (permission denied) does not fall back to an unrelated worktree.
+      // 2. Unreadable project file or archive directory does not fall back to an unrelated worktree.
       const permRepo = path.join(base, "perm-repo");
-      yield* initTestRepo(permRepo, [{ path: ".zban/app-aaaaaa.md", title: "Base" }]);
+      yield* initTestRepo(permRepo, [
+        { path: ".zban/app-aaaaaa.md", title: "Base" },
+        { path: ".zban/archive/app-bbbbbb.md", title: "Archived base", status: "done" },
+      ]);
       const permBranch = path.join(base, "perm-branch");
       git(permRepo, ["worktree", "add", "--quiet", "-b", "branch", permBranch]);
       yield* writeText(
         path.join(permBranch, ".zban", "app-aaaaaa.md"),
         issue("Branch copy", "in-progress", "bug"),
       );
+      yield* fileSystem.remove(path.join(permBranch, ".zban", "archive", "app-bbbbbb.md"));
+      yield* writeText(
+        path.join(permBranch, ".zban", "app-bbbbbb.md"),
+        issue("Reopened on branch", "todo", "bug"),
+      );
       commitAll(permBranch, "branch edit");
       const lockedFile = path.join(permRepo, ".zban", "app-aaaaaa.md");
+      const lockedArchive = path.join(permRepo, ".zban", "archive");
       yield* fileSystem.chmod(lockedFile, 0o000);
+      yield* fileSystem.chmod(lockedArchive, 0o000);
       const permTracker = yield* makeTestTracker(permRepo, new Map());
       try {
         expect(
@@ -847,11 +857,22 @@ it.effect(
             }),
           ),
         ).toMatchObject({ reason: "failed" });
+        expect(
+          yield* Effect.flip(
+            permTracker.getIssue({
+              cwd: permRepo,
+              host: "zban",
+              scope: permRepo,
+              key: "APP-BBBBBB",
+            }),
+          ),
+        ).toMatchObject({ reason: "failed" });
       } finally {
+        yield* fileSystem.chmod(lockedArchive, 0o755);
         yield* fileSystem.chmod(lockedFile, 0o644);
       }
 
-      // 3. Malformed worktree edit preserves the valid project copy in list and summaries.
+      // 3. Malformed worktree edit preserves the valid project copy across panel, summaries, and list.
       const badWt = path.join(base, "bad-wt");
       git(permRepo, ["worktree", "add", "--quiet", "-b", "bad-wt", badWt]);
       yield* writeText(path.join(badWt, ".zban", "app-aaaaaa.md"), "---\n");
@@ -859,6 +880,13 @@ it.effect(
         permRepo,
         new Map([["app-aaaaaa", [{ worktreePath: badWt }]]]),
       );
+      const detailFallback = yield* badTracker.getIssue({
+        cwd: permRepo,
+        host: "zban",
+        scope: permRepo,
+        key: "APP-AAAAAA",
+      });
+      expect(detailFallback.title).toBe("Base");
       const listedFallback = yield* badTracker.listIssues({
         cwd: permRepo,
         host: "zban",
@@ -869,6 +897,17 @@ it.effect(
         sort: "updated",
       });
       expect(listedFallback.items.map(({ title }) => title)).toEqual(["Base"]);
+      const keySearchFallback = yield* badTracker.listIssues({
+        cwd: permRepo,
+        host: "zban",
+        scope: permRepo,
+        involvement: "all",
+        state: "open",
+        limit: 20,
+        sort: "updated",
+        query: "app-aaaaaa",
+      });
+      expect(keySearchFallback.items.map(({ title }) => title)).toEqual(["Base"]);
       const sumFallback = yield* badTracker.getIssueSummaries!({
         cwd: permRepo,
         host: "zban",
