@@ -39,7 +39,7 @@ Rejected: editing AGENTS.md in place (conflicts on most upstream merges); a CLAU
 | Status         | Accepted                              |
 | Contributes to | [GOAL-1](#01MB1PGJSR2TDFYMB9ZQZM1D0J) |
 
-A sync branch merges the commit of upstream's newest nightly into the fork's main and lands through a pull request on araketski/t3code. An hourly T3 Code workflow on the owner's always-on machine, ~/.t3/workflows/upstream-sync.ts, runs the script that opens it. The script stops at a conflict or a failed check, and only then does the workflow start an agent, which reports to the owner. main is never force-pushed. git diff upstream/main...main shows the fork delta.
+A sync branch merges the commit of upstream's newest nightly into the fork's main and lands through a pull request on araketski/t3code. An hourly T3 Code workflow on the owner's always-on machine, ~/.t3/workflows/upstream-sync.ts, runs the script that opens it. The script stops at a conflict or a failed check. The workflow starts an agent only when there is something to decide: it asks the owner whether to merge and release the pull request, or whether to fix a stopped sync. main is never force-pushed. git diff upstream/main...main shows the fork delta.
 
 Non-goals: a linear fork history.
 
