@@ -306,6 +306,37 @@ it.effect("keeps verified folders with empty history and omits non-git or rogue 
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
+// @mara verifies REQ-ZBAN-ISSUES
+// @mara verifies ADR-5
+it.effect("returns 64-char blob hashes for SHA-256 git repositories", () =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const { issueHistoryBlobs } = yield* ZbanProjects.ZbanProjects;
+    const base = yield* tempBase();
+    const repo = path.join(base, "sha256-repo");
+    const worktree = path.join(base, "sha256-wt");
+    yield* writeFile(path.join(repo, ".zban", "app-a.md"), "base\n");
+    yield* runGit(repo, "init", "--quiet", "--object-format=sha256", "-b", "main");
+    yield* commitAll(repo, "base");
+    const baseBlob = yield* hashObject(repo, ".zban/app-a.md");
+    expect(baseBlob).toHaveLength(64);
+    yield* runGit(repo, "worktree", "add", "--quiet", "-b", "feature", worktree);
+    yield* writeFile(path.join(worktree, ".zban", "app-a.md"), "updated\n");
+    yield* commitAll(worktree, "updated");
+    const updatedBlob = yield* hashObject(worktree, ".zban/app-a.md");
+
+    const result = yield* issueHistoryBlobs({
+      root: repo,
+      requests: [
+        { folder: repo, keys: ["app-a"] },
+        { folder: worktree, keys: ["app-a"] },
+      ],
+    });
+    expect(result.get(repo)?.get("app-a")).toEqual(new Set([baseBlob]));
+    expect(result.get(worktree)?.get("app-a")).toEqual(new Set([baseBlob, updatedBlob]));
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
 // @mara verifies ADR-5
 it.effect("reads the same folder in the project's other worktrees, and in no other checkout", () =>
   Effect.gen(function* () {

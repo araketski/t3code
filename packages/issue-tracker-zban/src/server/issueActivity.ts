@@ -33,7 +33,7 @@ export function issueActivity(
   issue: {
     readonly state: IssueState;
     readonly closedAt: string | null;
-    readonly projectFolderClosed?: boolean;
+    readonly projectFolderClosed: boolean;
   },
   threads: ReadonlyArray<LinkedThread>,
 ): {
@@ -41,8 +41,8 @@ export function issueActivity(
   readonly comments: ReadonlyArray<IssueComment>;
 } {
   const closed = issue.state.category === "closed";
-  const assigneesClosed = closed && (issue.projectFolderClosed ?? true);
-  const running = assigneesClosed ? [] : threads.filter(({ run }) => run === "active");
+  const running =
+    closed && issue.projectFolderClosed ? [] : threads.filter(({ run }) => run === "active");
   const workers = running.filter(({ role }) => role === "implementation");
   const holders =
     workers.length > 0 ? workers : running.filter(({ role }) => ROLES.get(role) === undefined);

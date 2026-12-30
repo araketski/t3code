@@ -8,6 +8,7 @@ import * as Path from "effect/Path";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { StandaloneIssueTrackerApi } from "@t3tools/source-control-core/server/IssueTracker";
 
+import { issueHistoryLogArgs, parseIssueHistoryBlobs } from "./copyChoice.ts";
 import * as ZbanIssueTracker from "./ZbanIssueTracker.ts";
 import * as ZbanProjects from "./ZbanProjects.ts";
 import * as ZbanThreads from "./ZbanThreads.ts";
@@ -87,61 +88,31 @@ const testWorktreeFolders = (repo: string): ReadonlyArray<string> =>
       return line === undefined ? [] : [line.slice("worktree ".length)];
     });
 
-const testIssueHistoryBlobs = (input: {
-  readonly root: string;
-  readonly requests: ReadonlyArray<{
-    readonly folder: string;
-    readonly keys: ReadonlyArray<string>;
-  }>;
-}): ReadonlyMap<string, ReadonlyMap<string, ReadonlySet<string>>> => {
+const testIssueHistoryBlobs = (
+  input: {
+    readonly root: string;
+    readonly requests: ReadonlyArray<{
+      readonly folder: string;
+      readonly keys: ReadonlyArray<string>;
+    }>;
+  },
+  subpath = "",
+): ReadonlyMap<string, ReadonlyMap<string, ReadonlySet<string>>> => {
+  const zbanPrefix = subpath === "" ? ".zban/" : `${subpath}/.zban/`;
   const result = new Map<string, ReadonlyMap<string, ReadonlySet<string>>>();
   for (const request of input.requests) {
     const keys = [...new Set(request.keys.map((key) => key.toLowerCase()))];
-    const pathspecs = keys.flatMap((key) => [`.zban/${key}.md`, `.zban/archive/${key}.md`]);
+    const worktreeRoot =
+      subpath === ""
+        ? request.folder
+        : request.folder.slice(0, request.folder.length - subpath.length - 1);
     let output: string;
     try {
-      output = git(request.folder, [
-        "--literal-pathspecs",
-        "-c",
-        "core.quotePath=false",
-        "log",
-        "--root",
-        "-m",
-        "--no-renames",
-        "--raw",
-        "-z",
-        "--no-abbrev",
-        "--format=",
-        "HEAD",
-        "--",
-        ...pathspecs,
-      ]);
+      output = git(worktreeRoot, issueHistoryLogArgs("HEAD", zbanPrefix, keys));
     } catch {
       continue;
     }
-    const blobs = new Map<string, Set<string>>();
-    const tokens = output.split("\0");
-    for (let index = 0; index + 1 < tokens.length; index += 2) {
-      const meta = tokens[index];
-      const file = tokens[index + 1];
-      if (meta === undefined || file === undefined || !meta.startsWith(":")) continue;
-      const parts = meta.slice(1).split(" ");
-      if (!file.startsWith(".zban/")) continue;
-      const rest = file.slice(".zban/".length);
-      const name = rest.startsWith("archive/") ? rest.slice("archive/".length) : rest;
-      if (name.includes("/") || !name.endsWith(".md")) continue;
-      const key = name.slice(0, -3).toLowerCase();
-      if (!keys.includes(key)) continue;
-      let set = blobs.get(key);
-      for (const sha of [parts[2], parts[3]]) {
-        if (sha === undefined || sha === "" || /^0+$/.test(sha)) continue;
-        if (set === undefined) {
-          set = new Set();
-          blobs.set(key, set);
-        }
-        set.add(sha);
-      }
-    }
+    const blobs = parseIssueHistoryBlobs(output, zbanPrefix);
     const requested = new Map<string, ReadonlySet<string>>();
     for (const key of keys) {
       const set = blobs.get(key);
@@ -152,32 +123,42 @@ const testIssueHistoryBlobs = (input: {
   return result;
 };
 
-const makeTestProjects = (repo: string) => ({
-  list: Effect.succeed([{ title: "Project", root: repo }]),
-  worktrees: (
-    root: string,
-    holds: (folder: string) => Effect.Effect<boolean>,
-  ): Effect.Effect<ReadonlyArray<string>> =>
-    root === repo
-      ? Effect.filter(
-          testWorktreeFolders(repo).filter((folder) => folder !== repo),
-          (folder) => holds(folder),
-          { concurrency: 16 },
-        )
-      : Effect.succeed([]),
-  issueHistoryBlobs: (input: {
-    readonly root: string;
-    readonly requests: ReadonlyArray<{
-      readonly folder: string;
-      readonly keys: ReadonlyArray<string>;
-    }>;
-  }) => Effect.sync(() => testIssueHistoryBlobs(input)),
-});
+const makeTestProjects = (repoRoot: string, subpath = "") => {
+  const scope = subpath === "" ? repoRoot : `${repoRoot}/${subpath}`;
+  return {
+    list: Effect.succeed([{ title: "Project", root: scope }]),
+    worktrees: (
+      root: string,
+      holds: (folder: string, worktreeRoot: string) => Effect.Effect<boolean>,
+    ): Effect.Effect<ReadonlyArray<string>> =>
+      root === scope
+        ? Effect.filter(
+            testWorktreeFolders(repoRoot).filter((wt) => wt !== repoRoot),
+            (wt) => holds(subpath === "" ? wt : `${wt}/${subpath}`, wt),
+            { concurrency: 16 },
+          ).pipe(
+            Effect.map((matched) =>
+              matched.map((wt) => (subpath === "" ? wt : `${wt}/${subpath}`)),
+            ),
+          )
+        : Effect.succeed([]),
+    issueHistoryBlobs: (input: {
+      readonly root: string;
+      readonly requests: ReadonlyArray<{
+        readonly folder: string;
+        readonly keys: ReadonlyArray<string>;
+      }>;
+    }) => Effect.sync(() => testIssueHistoryBlobs(input, subpath)),
+  };
+};
 
-const makeTestThreads = (repo: string, links: ReadonlyMap<string, ReadonlyArray<TestLink>>) => ({
+const makeTestThreads = (
+  scopeRoot: string,
+  links: ReadonlyMap<string, ReadonlyArray<TestLink>>,
+) => ({
   linkedTo: ({ scope, key }: { readonly scope: string; readonly key: string }) =>
     Effect.succeed(
-      scope === repo
+      scope === scopeRoot
         ? (links.get(key) ?? []).map((link, index) => ({
             id: ThreadId.make(`${key}-${index}`),
             model: link.model ?? "claude-opus-5-6",
@@ -195,30 +176,36 @@ const makeTestThreads = (repo: string, links: ReadonlyMap<string, ReadonlyArray<
     readonly scope: string;
     readonly keys?: ReadonlyArray<string>;
   }) => {
-    if (scope !== repo) return Effect.succeed(new Map<string, ReadonlyArray<string>>());
+    if (scope !== scopeRoot) return Effect.succeed(new Map<string, ReadonlyArray<string>>());
     const wanted = keys === undefined ? undefined : new Set(keys.map((key) => key.toLowerCase()));
     const grouped = new Map<string, Set<string>>();
     for (const [key, linked] of links) {
-      if (wanted !== undefined && !wanted.has(key.toLowerCase())) continue;
+      const normalized = key.toLowerCase();
+      if (wanted !== undefined && !wanted.has(normalized)) continue;
+      let paths = grouped.get(normalized);
+      if (paths === undefined) {
+        paths = new Set();
+        grouped.set(normalized, paths);
+      }
       for (const link of linked) {
-        if (link.worktreePath === null) continue;
-        let paths = grouped.get(key.toLowerCase());
-        if (paths === undefined) {
-          paths = new Set();
-          grouped.set(key.toLowerCase(), paths);
-        }
-        paths.add(link.worktreePath);
+        if (link.worktreePath !== null) paths.add(link.worktreePath);
       }
     }
     return Effect.succeed(new Map([...grouped].map(([key, paths]) => [key, [...paths]])));
   },
 });
 
-const makeTestTracker = (repo: string, links: ReadonlyMap<string, ReadonlyArray<TestLink>>) =>
-  ZbanIssueTracker.make.pipe(
-    Effect.provideService(ZbanProjects.ZbanProjects, makeTestProjects(repo)),
-    Effect.provideService(ZbanThreads.ZbanThreads, makeTestThreads(repo, links)),
+const makeTestTracker = (
+  repo: string,
+  links: ReadonlyMap<string, ReadonlyArray<TestLink>>,
+  subpath = "",
+) => {
+  const scope = subpath === "" ? repo : `${repo}/${subpath}`;
+  return ZbanIssueTracker.make.pipe(
+    Effect.provideService(ZbanProjects.ZbanProjects, makeTestProjects(repo, subpath)),
+    Effect.provideService(ZbanThreads.ZbanThreads, makeTestThreads(scope, links)),
   );
+};
 
 const assertCurrentCopy = (
   tracker: StandaloneIssueTrackerApi,
@@ -340,7 +327,9 @@ it.effect("reads the issues of T3 project folders, and of no other folder on the
     const tracker = yield* ZbanIssueTracker.make.pipe(
       Effect.provideService(ZbanProjects.ZbanProjects, {
         worktrees: (folder, holds) =>
-          Effect.filter(folder === root ? [branch, stacked] : [], holds),
+          Effect.filter(folder === root ? [branch, stacked] : [], (candidate) =>
+            holds(candidate, candidate),
+          ),
         issueHistoryBlobs: () =>
           Effect.succeed(new Map<string, ReadonlyMap<string, ReadonlySet<string>>>()),
         list: Effect.succeed([
@@ -789,4 +778,151 @@ it.effect("picks the newer stacked worktree by history and keeps missing-issue a
       assignees: ["Claude Opus 5.6", "GPT-6.3-Astra"],
     });
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+// @mara verifies REQ-ZBAN-ISSUES
+// @mara verifies ADR-5
+it.effect(
+  "handles subdirectory projects, unreadable project files, malformed worktree edits, null-worktree links, and SHA-256 repos",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const base = yield* fileSystem.realPath(
+        yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-zban-git-edges-" }),
+      );
+
+      // 1. Subdirectory project where the thread records the worktree checkout root.
+      const subRepo = path.join(base, "sub-repo");
+      const subScope = path.join(subRepo, "app");
+      yield* writeText(
+        path.join(subScope, ".zban", "config.toml"),
+        'format_version = 1\nprefix = "app"\n',
+      );
+      yield* writeText(
+        path.join(subScope, ".zban", "app-aaaaaa.md"),
+        issue("Subdir base", "todo", "bug"),
+      );
+      git(subRepo, ["init", "--quiet", "-b", "main"]);
+      commitAll(subRepo, "base");
+      const subWt = path.join(base, "sub-wt");
+      git(subRepo, ["worktree", "add", "--quiet", "-b", "feature", subWt]);
+      yield* writeText(
+        path.join(subWt, "app", ".zban", "app-aaaaaa.md"),
+        issue("Subdir updated", "in-progress", "bug"),
+      );
+      const subTracker = yield* makeTestTracker(
+        subRepo,
+        new Map([["app-aaaaaa", [{ worktreePath: subWt }]]]),
+        "app",
+      );
+      yield* assertCurrentCopy(subTracker, subScope, {
+        key: "app-aaaaaa",
+        title: "Subdir updated",
+        state: "open",
+        search: "Subdir updated",
+      });
+
+      // 2. Unreadable project file (permission denied) does not fall back to an unrelated worktree.
+      const permRepo = path.join(base, "perm-repo");
+      yield* initTestRepo(permRepo, [{ path: ".zban/app-aaaaaa.md", title: "Base" }]);
+      const permBranch = path.join(base, "perm-branch");
+      git(permRepo, ["worktree", "add", "--quiet", "-b", "branch", permBranch]);
+      yield* writeText(
+        path.join(permBranch, ".zban", "app-aaaaaa.md"),
+        issue("Branch copy", "in-progress", "bug"),
+      );
+      commitAll(permBranch, "branch edit");
+      const lockedFile = path.join(permRepo, ".zban", "app-aaaaaa.md");
+      yield* fileSystem.chmod(lockedFile, 0o000);
+      const permTracker = yield* makeTestTracker(permRepo, new Map());
+      try {
+        expect(
+          yield* Effect.flip(
+            permTracker.getIssue({
+              cwd: permRepo,
+              host: "zban",
+              scope: permRepo,
+              key: "APP-AAAAAA",
+            }),
+          ),
+        ).toMatchObject({ reason: "failed" });
+      } finally {
+        yield* fileSystem.chmod(lockedFile, 0o644);
+      }
+
+      // 3. Malformed worktree edit preserves the valid project copy in list and summaries.
+      const badWt = path.join(base, "bad-wt");
+      git(permRepo, ["worktree", "add", "--quiet", "-b", "bad-wt", badWt]);
+      yield* writeText(path.join(badWt, ".zban", "app-aaaaaa.md"), "---\n");
+      const badTracker = yield* makeTestTracker(
+        permRepo,
+        new Map([["app-aaaaaa", [{ worktreePath: badWt }]]]),
+      );
+      const listedFallback = yield* badTracker.listIssues({
+        cwd: permRepo,
+        host: "zban",
+        scope: permRepo,
+        involvement: "all",
+        state: "open",
+        limit: 20,
+        sort: "updated",
+      });
+      expect(listedFallback.items.map(({ title }) => title)).toEqual(["Base"]);
+      const sumFallback = yield* badTracker.getIssueSummaries!({
+        cwd: permRepo,
+        host: "zban",
+        scope: permRepo,
+        keys: ["APP-AAAAAA"],
+      });
+      expect(sumFallback.map(({ title }) => title)).toEqual(["Base"]);
+
+      // 4. Unmerged issue linked only from a project-root thread (worktreePath: null) appears in list.
+      const nullWt = path.join(base, "null-wt");
+      git(permRepo, ["worktree", "add", "--quiet", "-b", "null-wt", nullWt]);
+      yield* writeText(
+        path.join(nullWt, ".zban", "app-zzzzzz.md"),
+        issue("Unmerged from root link", "todo", "bug"),
+      );
+      const nullTracker = yield* makeTestTracker(
+        permRepo,
+        new Map([["app-zzzzzz", [{ worktreePath: null }]]]),
+      );
+      yield* assertCurrentCopy(nullTracker, permRepo, {
+        key: "app-zzzzzz",
+        title: "Unmerged from root link",
+        state: "open",
+        search: "Unmerged from root link",
+      });
+
+      // 5. SHA-256 git repository picks the newer linked worktree copy.
+      const shaRepo = path.join(base, "sha256-repo");
+      yield* writeText(
+        path.join(shaRepo, ".zban", "config.toml"),
+        'format_version = 1\nprefix = "app"\n',
+      );
+      yield* writeText(
+        path.join(shaRepo, ".zban", "app-aaaaaa.md"),
+        issue("SHA256 base", "todo", "bug"),
+      );
+      git(shaRepo, ["init", "--quiet", "--object-format=sha256", "-b", "main"]);
+      commitAll(shaRepo, "base");
+      const shaWt = path.join(base, "sha256-wt");
+      git(shaRepo, ["worktree", "add", "--quiet", "-b", "feature", shaWt]);
+      yield* writeText(
+        path.join(shaWt, ".zban", "app-aaaaaa.md"),
+        issue("SHA256 updated", "in-progress", "bug"),
+      );
+      commitAll(shaWt, "updated");
+      const shaTracker = yield* makeTestTracker(
+        shaRepo,
+        new Map([["app-aaaaaa", [{ worktreePath: shaWt }]]]),
+      );
+      yield* assertCurrentCopy(shaTracker, shaRepo, {
+        key: "app-aaaaaa",
+        title: "SHA256 updated",
+        state: "open",
+        search: "SHA256 updated",
+      });
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

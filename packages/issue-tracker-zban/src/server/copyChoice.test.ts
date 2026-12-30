@@ -1,6 +1,14 @@
 import { expect, it } from "@effect/vitest";
 
-import { chooseCurrentCopy, gitBlobHash, type IssueCopyCandidate } from "./copyChoice.ts";
+import {
+  chooseCurrentCopy,
+  detectHashAlgorithm,
+  gitBlobHash,
+  issueHistoryLogArgs,
+  parseIssueHistoryBlobs,
+  warningIssueKeys,
+  type IssueCopyCandidate,
+} from "./copyChoice.ts";
 
 const candidate = (
   folder: string,
@@ -175,4 +183,64 @@ it("picks the worktree whose history contains the project folder copy when workt
       }),
     ),
   ).toBe(newer);
+});
+
+// @mara verifies REQ-ZBAN-ISSUES
+// @mara verifies ADR-5
+it("hashes SHA-256 blobs, parses raw git log tokens, detects algorithm, and reads warning keys", () => {
+  const encoder = new TextEncoder();
+  const sha256Hello = gitBlobHash(encoder.encode("hello\n"), "sha256");
+  expect(sha256Hello).toHaveLength(64);
+  expect(sha256Hello).toBe("2cf8d83d9ee29543b34a87727421fdecb7e3f3a183d337639025de576db9ebb4");
+
+  expect(issueHistoryLogArgs("HEAD", "app/.zban/", ["app-a"])).toEqual([
+    "--literal-pathspecs",
+    "-c",
+    "core.quotePath=false",
+    "log",
+    "--root",
+    "-m",
+    "--no-renames",
+    "--raw",
+    "-z",
+    "--no-abbrev",
+    "--format=",
+    "HEAD",
+    "--",
+    "app/.zban/app-a.md",
+    "app/.zban/archive/app-a.md",
+  ]);
+
+  const raw = [
+    "",
+    ":100644 100644 1111111111111111111111111111111111111111 2222222222222222222222222222222222222222 M",
+    "app/.zban/app-a.md",
+    ":000000 100644 0000000000000000000000000000000000000000 3333333333333333333333333333333333333333 A",
+    "app/.zban/archive/app-a.md",
+    ":000000 100644 0000000000000000000000000000000000000000 4444444444444444444444444444444444444444 A",
+    "other/.zban/app-a.md",
+    "",
+  ].join("\0");
+  const parsed = parseIssueHistoryBlobs(raw, "app/.zban/");
+  expect(parsed.get("app-a")).toEqual(
+    new Set([
+      "1111111111111111111111111111111111111111",
+      "2222222222222222222222222222222222222222",
+      "3333333333333333333333333333333333333333",
+    ]),
+  );
+
+  expect(detectHashAlgorithm(new Map([["/a", new Map([["app-a", new Set([sha256Hello])]])]]))).toBe(
+    "sha256",
+  );
+  expect(detectHashAlgorithm(new Map([["/a", parsed]]))).toBe("sha1");
+  expect(detectHashAlgorithm(new Map())).toBe("sha1");
+
+  expect(
+    warningIssueKeys([
+      { path: "/repo/.zban/app-aaaaaa.md" },
+      { path: ".zban/archive/APP-BBBBBB.md" },
+      { path: "/repo/.zban/config.toml" },
+    ]),
+  ).toEqual(new Set(["app-aaaaaa", "app-bbbbbb"]));
 });

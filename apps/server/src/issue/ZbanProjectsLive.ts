@@ -11,6 +11,10 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { IssueTrackerError } from "@t3tools/source-control-core/server/IssueTracker";
+import {
+  issueHistoryLogArgs,
+  parseIssueHistoryBlobs,
+} from "@t3tools/issue-tracker-zban/server/copyChoice";
 import * as ZbanProjects from "@t3tools/issue-tracker-zban/server/ZbanProjects";
 import { ZBAN_KIND } from "@t3tools/issue-tracker-zban/shared/zban";
 
@@ -20,6 +24,12 @@ import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 
+interface WorktreeEntry {
+  readonly worktree: string;
+  readonly realPath: string;
+  readonly head: string | null;
+}
+
 // @mara implements ADR-5
 const make = Effect.gen(function* () {
   const projects = yield* ProjectStore.ProjectStoreV2;
@@ -27,38 +37,94 @@ const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
 
-  const worktrees = Effect.fn("ZbanProjectsLive.worktrees")(
-    function* (root: string, holds: (folder: string) => Effect.Effect<boolean>) {
-      const registered: string[] = [];
-      // Refusing each one skips its git check, and a project can have hundreds.
-      yield* git.listWorktreePaths(root, (worktree) => {
-        registered.push(worktree);
-        return false;
+  const layout = Effect.fn("ZbanProjectsLive.layout")(function* (root: string) {
+    const listed = yield* git.execute({
+      operation: "ZbanProjectsLive.worktreeHeads",
+      cwd: root,
+      args: ["worktree", "list", "--porcelain", "-z"],
+      maxOutputBytes: 16 * 1024 * 1024,
+      appendTruncationMarker: true,
+    });
+    if (listed.stdoutTruncated) return null;
+    const raw: Array<{ readonly worktree: string; readonly head: string | null }> = [];
+    for (const record of listed.stdout.split("\0\0")) {
+      const [header, ...fields] = record.split("\0");
+      if (!header?.startsWith("worktree ")) continue;
+      if (
+        fields.some(
+          (field) => field === "bare" || field === "prunable" || field.startsWith("prunable "),
+        )
+      ) {
+        continue;
+      }
+      const worktree = header.slice("worktree ".length);
+      if (!path.isAbsolute(worktree)) continue;
+      const headField = fields.find((field) => field.startsWith("HEAD "));
+      raw.push({
+        worktree: path.normalize(worktree),
+        head: headField === undefined ? null : headField.slice("HEAD ".length) || null,
       });
-      const folder = yield* fileSystem.realPath(root);
-      // A worktree can lie inside another one, and the project in a folder below its worktree.
-      const own = registered
-        .filter((worktree) => isWithinRoot(path, folder, worktree))
-        .sort((a, b) => b.length - a.length)[0];
-      if (own === undefined) return [];
-      const below = path.relative(own, folder);
+    }
+    const realRoot = yield* fileSystem.realPath(root);
+    const entries = (yield* Effect.forEach(
+      raw,
+      (entry) =>
+        fileSystem.realPath(entry.worktree).pipe(
+          Effect.map((realPath): WorktreeEntry => ({ ...entry, realPath })),
+          Effect.orElseSucceed(() => null),
+        ),
+      { concurrency: 16 },
+    )).filter((entry): entry is WorktreeEntry => entry !== null);
+    // A worktree can lie inside another one, and the project in a folder below its worktree.
+    const own = entries
+      .filter((entry) => isWithinRoot(path, realRoot, entry.realPath))
+      .sort((a, b) => b.realPath.length - a.realPath.length)[0];
+    if (own === undefined) return null;
+    return { own, below: path.relative(own.realPath, realRoot), entries };
+  });
+
+  const verifyInPlace = Effect.fn("ZbanProjectsLive.verifyInPlace")(function* (
+    root: string,
+    own: WorktreeEntry,
+    below: string,
+    selected: ReadonlyArray<WorktreeEntry>,
+  ) {
+    const foreign = new Set(
+      selected.filter((entry) => entry.worktree !== own.worktree).map((entry) => entry.worktree),
+    );
+    // A registered path can have become another repository's checkout, which this leaves out.
+    const verified =
+      foreign.size === 0
+        ? new Set<string>()
+        : new Set(yield* git.listWorktreePaths(root, (worktree) => foreign.has(worktree)));
+    return yield* Effect.filter(
+      selected.filter((entry) => entry.worktree === own.worktree || verified.has(entry.worktree)),
+      (entry) =>
+        // The folder below it can still be a link that leads out.
+        fileSystem.realPath(path.join(entry.worktree, below)).pipe(
+          Effect.map((real) => real === path.join(entry.realPath, below)),
+          Effect.orElseSucceed(() => false),
+        ),
+      { concurrency: 16 },
+    );
+  });
+
+  const worktrees = Effect.fn("ZbanProjectsLive.worktrees")(
+    function* (
+      root: string,
+      holds: (folder: string, worktreeRoot: string) => Effect.Effect<boolean>,
+    ) {
+      const state = yield* layout(root);
+      if (state === null) return [];
+      const { own, below, entries } = state;
       const held = yield* Effect.filter(
-        registered.filter((worktree) => worktree !== own),
-        (worktree) => holds(path.join(worktree, below)),
+        entries.filter((entry) => entry.worktree !== own.worktree),
+        (entry) => holds(path.join(entry.worktree, below), entry.worktree),
         { concurrency: 16 },
       );
       if (held.length === 0) return [];
-      // A registered path can have become another repository's checkout, which this leaves out.
-      const verified = yield* git.listWorktreePaths(root, (worktree) => held.includes(worktree));
-      // The folder below it can still be a link that leads out.
-      const inPlace = yield* Effect.filter(verified, (worktree) =>
-        Effect.zipWith(
-          fileSystem.realPath(path.join(worktree, below)),
-          fileSystem.realPath(worktree),
-          (real, top) => real === path.join(top, below),
-        ).pipe(Effect.orElseSucceed(() => false)),
-      );
-      return inPlace.map((worktree) => path.join(worktree, below));
+      const valid = yield* verifyInPlace(root, own, below, held);
+      return valid.map((entry) => path.join(entry.worktree, below));
     },
     Effect.orElseSucceed((): ReadonlyArray<string> => []),
   );
@@ -74,96 +140,37 @@ const make = Effect.gen(function* () {
       if (input.requests.length === 0) {
         return new Map<string, ReadonlyMap<string, ReadonlySet<string>>>();
       }
-      const listed = yield* git.execute({
-        operation: "ZbanProjectsLive.worktreeHeads",
-        cwd: input.root,
-        args: ["worktree", "list", "--porcelain", "-z"],
-        maxOutputBytes: 16 * 1024 * 1024,
-        appendTruncationMarker: true,
-      });
-      if (listed.stdoutTruncated) {
+      const state = yield* layout(input.root);
+      if (state === null) {
         return new Map<string, ReadonlyMap<string, ReadonlySet<string>>>();
       }
-      const worktrees: Array<{ worktree: string; head: string | null }> = [];
-      for (const record of listed.stdout.split("\0\0")) {
-        const [header, ...fields] = record.split("\0");
-        if (!header?.startsWith("worktree ")) continue;
-        if (
-          fields.some(
-            (field) => field === "bare" || field === "prunable" || field.startsWith("prunable "),
-          )
-        ) {
-          continue;
-        }
-        const worktree = header.slice("worktree ".length);
-        if (!path.isAbsolute(worktree)) continue;
-        const headField = fields.find((field) => field.startsWith("HEAD "));
-        worktrees.push({
-          worktree: path.normalize(worktree),
-          head: headField === undefined ? null : headField.slice("HEAD ".length) || null,
-        });
-      }
+      const { own, below, entries } = state;
+      const posixBelow = below === "" ? "" : below.split(path.sep).join("/");
+      const zbanPrefix = posixBelow === "" ? ".zban/" : `${posixBelow}/.zban/`;
+      const byRealFolder = new Map(
+        entries.map((entry) => [path.join(entry.realPath, below), entry]),
+      );
 
-      const realRoot = yield* fileSystem.realPath(input.root);
-      const entries = (yield* Effect.forEach(
-        worktrees,
-        (worktree) =>
-          fileSystem.realPath(worktree.worktree).pipe(
-            Effect.map((realPath) => ({ ...worktree, realPath })),
+      const matched = (yield* Effect.forEach(
+        input.requests,
+        (request) =>
+          fileSystem.realPath(request.folder).pipe(
+            Effect.map((realFolder) => {
+              const entry = byRealFolder.get(realFolder);
+              return entry === undefined
+                ? null
+                : { folder: request.folder, keys: request.keys, entry };
+            }),
             Effect.orElseSucceed(() => null),
           ),
         { concurrency: 16 },
-      )).filter((entry) => entry !== null);
-      const own = entries
-        .filter((entry) => isWithinRoot(path, realRoot, entry.realPath))
-        .sort((a, b) => b.realPath.length - a.realPath.length)[0];
-      if (own === undefined) {
-        return new Map<string, ReadonlyMap<string, ReadonlySet<string>>>();
-      }
+      )).filter((item) => item !== null);
 
-      const below = path.relative(own.realPath, realRoot);
-      const posixBelow = below === "" ? "" : below.split(path.sep).join("/");
-      const zbanPrefix = posixBelow === "" ? ".zban/" : `${posixBelow}/.zban/`;
-
-      const matched: Array<{
-        readonly folder: string;
-        readonly keys: ReadonlyArray<string>;
-        readonly worktree: (typeof entries)[number];
-      }> = [];
-      for (const request of input.requests) {
-        const realFolder = yield* fileSystem
-          .realPath(request.folder)
-          .pipe(Effect.orElseSucceed(() => null));
-        if (realFolder === null) continue;
-        const worktree = entries.find((entry) => path.join(entry.realPath, below) === realFolder);
-        if (worktree === undefined) continue;
-        matched.push({ folder: request.folder, keys: request.keys, worktree });
-      }
-
-      const foreign = new Set(
-        matched
-          .filter(({ worktree }) => worktree.worktree !== own.worktree)
-          .map(({ worktree }) => worktree.worktree),
+      const validEntries = new Set(
+        (yield* verifyInPlace(input.root, own, below, [
+          ...new Set(matched.map((item) => item.entry)),
+        ])).map((entry) => entry.worktree),
       );
-      const verified =
-        foreign.size === 0
-          ? new Set<string>()
-          : new Set(yield* git.listWorktreePaths(input.root, (worktree) => foreign.has(worktree)));
-      const usable: typeof matched = [];
-      for (const candidate of matched) {
-        if (
-          candidate.worktree.worktree !== own.worktree &&
-          !verified.has(candidate.worktree.worktree)
-        ) {
-          continue;
-        }
-        const realBelow = yield* fileSystem
-          .realPath(path.join(candidate.worktree.worktree, below))
-          .pipe(Effect.orElseSucceed(() => null));
-        if (realBelow !== path.join(candidate.worktree.realPath, below)) continue;
-        usable.push(candidate);
-      }
-
       const result = new Map<string, ReadonlyMap<string, ReadonlySet<string>>>();
       const groups = new Map<
         string,
@@ -175,19 +182,20 @@ const make = Effect.gen(function* () {
           readonly keys: Set<string>;
         }
       >();
-      for (const candidate of usable) {
-        const head = candidate.worktree.head;
+      for (const item of matched) {
+        if (!validEntries.has(item.entry.worktree)) continue;
+        const { head } = item.entry;
         if (head === null || /^0+$/.test(head)) {
-          result.set(candidate.folder, new Map());
+          result.set(item.folder, new Map());
           continue;
         }
-        const keys = candidate.keys.map((key) => key.toLowerCase());
+        const keys = item.keys.map((key) => key.toLowerCase());
         let group = groups.get(head);
         if (group === undefined) {
           group = { requests: [], keys: new Set() };
           groups.set(head, group);
         }
-        group.requests.push({ folder: candidate.folder, keys });
+        group.requests.push({ folder: item.folder, keys });
         for (const key of keys) group.keys.add(key);
       }
 
@@ -199,66 +207,18 @@ const make = Effect.gen(function* () {
               for (const request of group.requests) result.set(request.folder, new Map());
               return;
             }
-            const pathspecs = [...group.keys].flatMap((key) => [
-              `${zbanPrefix}${key}.md`,
-              `${zbanPrefix}archive/${key}.md`,
-            ]);
             const logged = yield* git
               .execute({
                 operation: "ZbanProjectsLive.issueHistoryBlobs",
                 cwd: own.worktree,
-                args: [
-                  "--literal-pathspecs",
-                  "-c",
-                  "core.quotePath=false",
-                  "log",
-                  "--root",
-                  "-m",
-                  "--no-renames",
-                  "--raw",
-                  "-z",
-                  "--no-abbrev",
-                  "--format=",
-                  head,
-                  "--",
-                  ...pathspecs,
-                ],
+                args: issueHistoryLogArgs(head, zbanPrefix, [...group.keys]),
                 maxOutputBytes: 16 * 1024 * 1024,
                 appendTruncationMarker: true,
               })
               .pipe(Effect.orElseSucceed(() => null));
             if (logged === null || logged.stdoutTruncated) return;
 
-            const blobs = new Map<string, Set<string>>();
-            const tokens = logged.stdout.split("\0");
-            for (let index = 0; index < tokens.length;) {
-              const meta = tokens[index];
-              if (meta === undefined || !meta.startsWith(":")) {
-                index += 1;
-                continue;
-              }
-              const filePath = tokens[index + 1];
-              index += 2;
-              if (filePath === undefined) continue;
-              const parts = meta.slice(1).split(" ");
-              const oldSha = parts[2];
-              const newSha = parts[3];
-              if (!filePath.startsWith(zbanPrefix)) continue;
-              const rest = filePath.slice(zbanPrefix.length);
-              const name = rest.startsWith("archive/") ? rest.slice("archive/".length) : rest;
-              if (name.includes("/") || !name.endsWith(".md")) continue;
-              const key = name.slice(0, -3).toLowerCase();
-              let set = blobs.get(key);
-              for (const sha of [oldSha, newSha]) {
-                if (sha === undefined || sha === "" || /^0+$/.test(sha)) continue;
-                if (set === undefined) {
-                  set = new Set();
-                  blobs.set(key, set);
-                }
-                set.add(sha);
-              }
-            }
-
+            const blobs = parseIssueHistoryBlobs(logged.stdout, zbanPrefix);
             for (const request of group.requests) {
               const requested = new Map<string, ReadonlySet<string>>();
               for (const key of request.keys) {

@@ -121,6 +121,10 @@ const make = Effect.gen(function* () {
     function* (input: { readonly scope: string; readonly keys?: ReadonlyArray<string> }) {
       const keys = input.keys;
       if (keys !== undefined && keys.length === 0) return new Map<string, ReadonlyArray<string>>();
+      const trimmedScope = input.scope.trim();
+      const hasNonAsciiScope = /[^\x00-\x7f]/.test(trimmedScope);
+      // Keep the side-chat check inside CASE so SQLite walks the partial issues index instead of
+      // re-parsing every thread's payload.
       const rows = yield* sql`
         SELECT
           json_extract(link.value, '$.tracker') AS tracker,
@@ -134,9 +138,12 @@ const make = Effect.gen(function* () {
           AND (CASE WHEN json_valid(t.payload_json)
                THEN json_type(t.payload_json, '$.issues[0]')
                END) IS NOT NULL
-          AND json_extract(t.payload_json, '$.worktreePath') IS NOT NULL
-          AND json_extract(t.payload_json, '$.lineage.sideChat') IS NOT 1
-          AND json_extract(link.value, '$.tracker') = ${ZBAN_KIND}
+          AND CASE WHEN json_extract(link.value, '$.tracker') = ${ZBAN_KIND}
+              AND (${hasNonAsciiScope ? 1 : 0} = 1
+                OR lower(json_extract(link.value, '$.scope')) = ${trimmedScope.toLowerCase()})
+            THEN json_extract(t.payload_json, '$.lineage.sideChat') IS NOT 1
+            ELSE 0
+          END
       `.pipe(NodeSqliteClient.readOnly, Effect.flatMap(decodeLinkedWorktrees));
       const wanted =
         keys === undefined ? undefined : new Set(keys.map((key) => key.trim().toLowerCase()));
@@ -146,9 +153,7 @@ const make = Effect.gen(function* () {
           row.tracker !== ZBAN_KIND ||
           row.host === null ||
           row.scope === null ||
-          row.key === null ||
-          row.worktreePath === null ||
-          row.worktreePath.trim().length === 0
+          row.key === null
         ) {
           continue;
         }
@@ -175,7 +180,9 @@ const make = Effect.gen(function* () {
           paths = new Set();
           grouped.set(issueKey, paths);
         }
-        paths.add(row.worktreePath);
+        if (row.worktreePath !== null && row.worktreePath.trim().length > 0) {
+          paths.add(row.worktreePath);
+        }
       }
       const result = new Map<string, ReadonlyArray<string>>();
       for (const [issueKey, paths] of grouped) result.set(issueKey, [...paths]);

@@ -204,6 +204,10 @@ it.effect("lists distinct linked thread worktree paths by lowercase issue key", 
       issues: [{ ...link, key: "APP-ZZ9999" }],
     });
     yield* addThread("no-worktree", { worktreePath: null });
+    yield* addThread("root-only-issue", {
+      worktreePath: null,
+      issues: [{ ...link, key: "APP-ROOT01" }],
+    });
     yield* addThread("deleted", { deletedAt: now });
     yield* addThread("side-chat", {
       lineage: {
@@ -220,12 +224,13 @@ it.effect("lists distinct linked thread worktree paths by lowercase issue key", 
     yield* addThread("no-issue", { issues: [] });
 
     const all = yield* linkedWorktrees({ scope: "/work/app" });
-    expect([...all.keys()].sort()).toEqual(["app-k3x9mq", "app-zz9999"]);
+    expect([...all.keys()].sort()).toEqual(["app-k3x9mq", "app-root01", "app-zz9999"]);
     expect([...(all.get("app-k3x9mq") ?? [])].sort()).toEqual([
       "/work/app/.t3/worktrees/archived",
       "/work/app/.t3/worktrees/own",
       "/work/app/.t3/worktrees/shared",
     ]);
+    expect(all.get("app-root01")).toEqual([]);
     expect(all.get("app-zz9999")).toEqual(["/work/app/.t3/worktrees/other-issue"]);
 
     const filtered = yield* linkedWorktrees({

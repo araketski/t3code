@@ -30,9 +30,17 @@ it("tells who works on an issue from the threads it is linked to", () => {
     thread("idle", "review", null),
     thread("odd", "general", "completed"),
   ];
-  const open = { state: { category: "open", name: "todo" }, closedAt: null } as const;
+  const open = {
+    state: { category: "open", name: "todo" },
+    closedAt: null,
+    projectFolderClosed: false,
+  } as const;
   const closedAt = "2026-12-02T10:00:00Z";
-  const closed = { state: { category: "closed", name: "done" }, closedAt } as const;
+  const closed = {
+    state: { category: "closed", name: "done" },
+    closedAt,
+    projectFolderClosed: true,
+  } as const;
   const names = (issue: Parameters<typeof issueActivity>[0], linked: ReadonlyArray<LinkedThread>) =>
     issueActivity(issue, linked).assignees.map(({ login }) => login);
 
