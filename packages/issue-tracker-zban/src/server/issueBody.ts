@@ -9,14 +9,28 @@ export interface LinkedIssueMeta {
 }
 
 export interface IssueRelations {
-  readonly parent: string | null;
   readonly children: ReadonlyArray<string>;
+  readonly parent: ReadonlyArray<string>;
   readonly blockedBy: ReadonlyArray<string>;
   readonly blocks: ReadonlyArray<string>;
   readonly related: ReadonlyArray<string>;
-  readonly discoveredFrom: string | null;
+  readonly discoveredFrom: ReadonlyArray<string>;
   readonly discovered: ReadonlyArray<string>;
 }
+
+const RELATION_GROUPS: ReadonlyArray<{
+  readonly field: keyof IssueRelations;
+  readonly label: string;
+  readonly includeTasks: boolean;
+}> = [
+  { field: "children", label: "Children", includeTasks: true },
+  { field: "parent", label: "Parent", includeTasks: false },
+  { field: "blockedBy", label: "Blocked by", includeTasks: false },
+  { field: "blocks", label: "Blocks", includeTasks: false },
+  { field: "related", label: "Related", includeTasks: false },
+  { field: "discoveredFrom", label: "Discovered from", includeTasks: false },
+  { field: "discovered", label: "Discovered", includeTasks: false },
+];
 
 function dedupeKeys(keys: ReadonlyArray<string>): ReadonlyArray<string> {
   const seen = new Set<string>();
@@ -35,26 +49,18 @@ export function collectIssueRelations(
   reverseSource: Pick<IssueDetail, "children" | "blocks" | "related_from" | "discovered">,
 ): IssueRelations {
   return {
-    parent: current.parent,
     children: dedupeKeys(reverseSource.children),
+    parent: current.parent === null ? [] : [current.parent],
     blockedBy: dedupeKeys(current.blocked_by),
     blocks: dedupeKeys(reverseSource.blocks),
     related: dedupeKeys([...current.related, ...reverseSource.related_from]),
-    discoveredFrom: current.discovered_from,
+    discoveredFrom: current.discovered_from === null ? [] : [current.discovered_from],
     discovered: dedupeKeys(reverseSource.discovered),
   };
 }
 
 export function referencedIssueKeys(relations: IssueRelations): ReadonlyArray<string> {
-  const keys = [
-    ...relations.children,
-    ...(relations.parent === null ? [] : [relations.parent]),
-    ...relations.blockedBy,
-    ...relations.blocks,
-    ...relations.related,
-    ...(relations.discoveredFrom === null ? [] : [relations.discoveredFrom]),
-    ...relations.discovered,
-  ];
+  const keys = RELATION_GROUPS.flatMap(({ field }) => relations[field]);
   return [...new Set(keys.map((key) => key.toLowerCase()))];
 }
 
@@ -64,8 +70,11 @@ function taskProgress(checklist: LinkedIssueMeta["checklist"]): string {
     : `${checklist.checked} of ${checklist.total} tasks`;
 }
 
-function singleLine(text: string): string {
-  return text.replace(/\s+/g, " ").trim();
+function escapeMarkdownTitle(text: string): string {
+  return text
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/[\\`*_[\]<>~]/g, "\\$&");
 }
 
 function formatRow(
@@ -82,7 +91,7 @@ function formatRow(
     includeTasks && meta.checklist.total > 0
       ? `(\`${meta.status}\`, ${taskProgress(meta.checklist)})`
       : `(\`${meta.status}\`)`;
-  return `- [\`${meta.id}\`](${url}) ${singleLine(meta.title)} ${suffix}`;
+  return `- [\`${meta.id}\`](<${url}>) ${escapeMarkdownTitle(meta.title)} ${suffix}`;
 }
 
 // @mara implements REQ-ZBAN-ISSUES
@@ -100,45 +109,16 @@ export function formatIssueBody(input: {
   }
 
   const groups: string[] = [];
-
-  if (relations.children.length > 0) {
-    const closed = relations.children.filter(
-      (key) => linked.get(key.toLowerCase())?.state === "closed",
-    ).length;
-    const rows = relations.children.map((key) => formatRow(scope, key, linked, true));
-    groups.push(
-      `**Children** (${closed} of ${relations.children.length} closed)\n${rows.join("\n")}`,
-    );
-  }
-
-  if (relations.parent !== null) {
-    groups.push(`**Parent**\n${formatRow(scope, relations.parent, linked, false)}`);
-  }
-
-  if (relations.blockedBy.length > 0) {
-    const rows = relations.blockedBy.map((key) => formatRow(scope, key, linked, false));
-    groups.push(`**Blocked by**\n${rows.join("\n")}`);
-  }
-
-  if (relations.blocks.length > 0) {
-    const rows = relations.blocks.map((key) => formatRow(scope, key, linked, false));
-    groups.push(`**Blocks**\n${rows.join("\n")}`);
-  }
-
-  if (relations.related.length > 0) {
-    const rows = relations.related.map((key) => formatRow(scope, key, linked, false));
-    groups.push(`**Related**\n${rows.join("\n")}`);
-  }
-
-  if (relations.discoveredFrom !== null) {
-    groups.push(
-      `**Discovered from**\n${formatRow(scope, relations.discoveredFrom, linked, false)}`,
-    );
-  }
-
-  if (relations.discovered.length > 0) {
-    const rows = relations.discovered.map((key) => formatRow(scope, key, linked, false));
-    groups.push(`**Discovered**\n${rows.join("\n")}`);
+  for (const { field, label, includeTasks } of RELATION_GROUPS) {
+    const keys = relations[field];
+    if (keys.length === 0) continue;
+    let heading = `**${label}**`;
+    if (field === "children" && keys.every((key) => linked.has(key.toLowerCase()))) {
+      const closed = keys.filter((key) => linked.get(key.toLowerCase())?.state === "closed").length;
+      heading = `**${label}** (${closed} of ${keys.length} closed)`;
+    }
+    const rows = keys.map((key) => formatRow(scope, key, linked, includeTasks));
+    groups.push(`${heading}\n${rows.join("\n")}`);
   }
 
   if (groups.length > 0) {

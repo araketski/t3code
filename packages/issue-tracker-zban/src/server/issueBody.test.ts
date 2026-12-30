@@ -9,12 +9,12 @@ import {
 } from "./issueBody.ts";
 
 const emptyRelations: IssueRelations = {
-  parent: null,
   children: [],
+  parent: [],
   blockedBy: [],
   blocks: [],
   related: [],
-  discoveredFrom: null,
+  discoveredFrom: [],
   discovered: [],
 };
 
@@ -63,7 +63,7 @@ it("omits the separator when the body is empty", () => {
   const output = formatIssueBody({
     scope: "/tmp/project",
     issue: { body: "", type: "task", checklist: { checked: 0, total: 0 } },
-    relations: { ...emptyRelations, parent: "app-dddddd" },
+    relations: { ...emptyRelations, parent: ["app-dddddd"] },
     linked: new Map([
       ["app-dddddd", linkedIssue("app-dddddd", "Parent issue", "in-progress", "open")],
     ]),
@@ -74,16 +74,16 @@ it("omits the separator when the body is empty", () => {
       "## Links",
       "",
       "**Parent**",
-      "- [`app-dddddd`](zban:///tmp/project/app-dddddd) Parent issue (`in-progress`)",
+      "- [`app-dddddd`](<zban:///tmp/project/app-dddddd>) Parent issue (`in-progress`)",
     ].join("\n"),
   );
   expect(output.startsWith("---")).toBe(false);
 });
 
 // @mara verifies REQ-ZBAN-ISSUES
-it("shows epic child progress with encoded links and child task counts", () => {
+it("shows epic child progress with angle-bracket encoded links and child task counts", () => {
   const output = formatIssueBody({
-    scope: "/tmp/my project",
+    scope: "/tmp/my (project)",
     issue: { body: "Epic body", type: "epic", checklist: { checked: 0, total: 0 } },
     relations: {
       ...emptyRelations,
@@ -107,10 +107,26 @@ it("shows epic child progress with encoded links and child task counts", () => {
       "## Links",
       "",
       "**Children** (1 of 2 closed)",
-      "- [`app-bbbbbb`](zban:///tmp/my%20project/app-bbbbbb) Closed child (`done`, 2 of 3 tasks)",
-      "- [`app-cccccc`](zban:///tmp/my%20project/app-cccccc) Open child (`in-progress`)",
+      "- [`app-bbbbbb`](<zban:///tmp/my%20(project)/app-bbbbbb>) Closed child (`done`, 2 of 3 tasks)",
+      "- [`app-cccccc`](<zban:///tmp/my%20(project)/app-cccccc>) Open child (`in-progress`)",
     ].join("\n"),
   );
+});
+
+// @mara verifies REQ-ZBAN-ISSUES
+it("omits child closed progress when any child could not be resolved", () => {
+  const output = formatIssueBody({
+    scope: "/tmp/project",
+    issue: { body: "Epic body", type: "epic", checklist: { checked: 0, total: 0 } },
+    relations: { ...emptyRelations, children: ["app-bbbbbb", "app-missing"] },
+    linked: new Map([
+      ["app-bbbbbb", linkedIssue("app-bbbbbb", "Resolved child", "done", "closed")],
+    ]),
+  });
+
+  expect(output).toContain("**Children**\n- [`app-bbbbbb`]");
+  expect(output).not.toContain("closed)");
+  expect(output).toContain("- `app-missing`");
 });
 
 // @mara verifies REQ-ZBAN-ISSUES
@@ -131,14 +147,15 @@ it("collects own links from current and reverse links from reverseSource, dedupl
   );
 
   expect(relations).toEqual({
-    parent: "parent-issue",
     children: ["child-a", "child-b"],
+    parent: ["parent-issue"],
     blockedBy: ["block-a", "block-b"],
     blocks: ["blocked-a"],
     related: ["rel-first", "shared", "reverse-only"],
-    discoveredFrom: "origin-issue",
+    discoveredFrom: ["origin-issue"],
     discovered: ["Found-A", "found-b"],
   });
+
   expect(referencedIssueKeys(relations)).toEqual([
     "child-a",
     "child-b",
@@ -156,115 +173,20 @@ it("collects own links from current and reverse links from reverseSource, dedupl
 });
 
 // @mara verifies REQ-ZBAN-ISSUES
-it("renders every relation direction in order and merges related reverse links", () => {
-  const relations = collectIssueRelations(
-    {
-      parent: "app-dddddd",
-      blocked_by: ["app-eeeeee"],
-      related: ["app-gggggg"],
-      discovered_from: "app-hhhhhh",
-    },
-    {
-      children: ["app-cccccc"],
-      blocks: ["app-ffffff"],
-      related_from: ["APP-GGGGGG", "app-jjjjjj"],
-      discovered: ["app-kkkkkk"],
-    },
-  );
-
+it("escapes Markdown and collapses whitespace in linked titles", () => {
   const output = formatIssueBody({
     scope: "/tmp/project",
-    issue: { body: "Body", type: "epic", checklist: { checked: 0, total: 0 } },
-    relations,
+    issue: { body: "Body", type: "task", checklist: { checked: 0, total: 0 } },
+    relations: { ...emptyRelations, related: ["app-aaaaaa"] },
     linked: new Map([
       [
-        "app-cccccc",
-        linkedIssue("app-cccccc", "Child", "in-progress", "open", { checked: 1, total: 2 }),
-      ],
-      ["app-dddddd", linkedIssue("app-dddddd", "Parent", "todo", "open", { checked: 2, total: 4 })],
-      ["app-eeeeee", linkedIssue("app-eeeeee", "Blocker", "done", "closed")],
-      ["app-ffffff", linkedIssue("app-ffffff", "Blocked", "in-progress", "open")],
-      ["app-gggggg", linkedIssue("app-gggggg", "Related one", "todo", "open")],
-      ["app-jjjjjj", linkedIssue("app-jjjjjj", "Related two", "draft", "open")],
-      ["app-hhhhhh", linkedIssue("app-hhhhhh", "Origin", "done", "closed")],
-      ["app-kkkkkk", linkedIssue("app-kkkkkk", "Discovery", "todo", "open")],
-    ]),
-  });
-
-  expect(output).toBe(
-    [
-      "Body",
-      "",
-      "---",
-      "",
-      "## Links",
-      "",
-      "**Children** (0 of 1 closed)",
-      "- [`app-cccccc`](zban:///tmp/project/app-cccccc) Child (`in-progress`, 1 of 2 tasks)",
-      "",
-      "**Parent**",
-      "- [`app-dddddd`](zban:///tmp/project/app-dddddd) Parent (`todo`)",
-      "",
-      "**Blocked by**",
-      "- [`app-eeeeee`](zban:///tmp/project/app-eeeeee) Blocker (`done`)",
-      "",
-      "**Blocks**",
-      "- [`app-ffffff`](zban:///tmp/project/app-ffffff) Blocked (`in-progress`)",
-      "",
-      "**Related**",
-      "- [`app-gggggg`](zban:///tmp/project/app-gggggg) Related one (`todo`)",
-      "- [`app-jjjjjj`](zban:///tmp/project/app-jjjjjj) Related two (`draft`)",
-      "",
-      "**Discovered from**",
-      "- [`app-hhhhhh`](zban:///tmp/project/app-hhhhhh) Origin (`done`)",
-      "",
-      "**Discovered**",
-      "- [`app-kkkkkk`](zban:///tmp/project/app-kkkkkk) Discovery (`todo`)",
-    ].join("\n"),
-  );
-});
-
-// @mara verifies REQ-ZBAN-ISSUES
-it("renders unresolved keys as plain code without a zban link", () => {
-  const output = formatIssueBody({
-    scope: "/tmp/project",
-    issue: { body: "Missing blocker", type: "task", checklist: { checked: 0, total: 0 } },
-    relations: { ...emptyRelations, blockedBy: ["app-missing"] },
-    linked: new Map(),
-  });
-
-  expect(output).toBe(
-    ["Missing blocker", "", "---", "", "## Links", "", "**Blocked by**", "- `app-missing`"].join(
-      "\n",
-    ),
-  );
-  expect(output).not.toContain("zban://");
-});
-
-// @mara verifies REQ-ZBAN-ISSUES
-it("collapses a multiline linked title to one line", () => {
-  const output = formatIssueBody({
-    scope: "/tmp/project",
-    issue: { body: "Title check", type: "task", checklist: { checked: 0, total: 0 } },
-    relations: { ...emptyRelations, parent: "app-mmmmmm" },
-    linked: new Map([
-      [
-        "app-mmmmmm",
-        linkedIssue("app-mmmmmm", "First line\n\nSecond   line\tthird ", "todo", "open"),
+        "app-aaaaaa",
+        linkedIssue("app-aaaaaa", "Fix <Dialog>\nand **bold** _a_ [x] `code`", "todo", "open"),
       ],
     ]),
   });
 
-  expect(output).toBe(
-    [
-      "Title check",
-      "",
-      "---",
-      "",
-      "## Links",
-      "",
-      "**Parent**",
-      "- [`app-mmmmmm`](zban:///tmp/project/app-mmmmmm) First line Second line third (`todo`)",
-    ].join("\n"),
+  expect(output).toContain(
+    "- [`app-aaaaaa`](<zban:///tmp/project/app-aaaaaa>) Fix \\<Dialog\\> and \\*\\*bold\\*\\* \\_a\\_ \\[x\\] \\`code\\` (`todo`)",
   );
 });

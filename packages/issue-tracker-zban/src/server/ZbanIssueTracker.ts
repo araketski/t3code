@@ -176,6 +176,13 @@ const positionOf = (issue: TrackerIssueSummary) => `${issue.createdAt} ${issue.d
 
 const EMPTY_HISTORY: ReadonlySet<string> = new Set();
 
+const EMPTY_REVERSE_LINKS = {
+  children: [],
+  blocks: [],
+  related_from: [],
+  discovered: [],
+} as const;
+
 // @mara implements REQ-ZBAN-ISSUES
 // @mara implements ADR-5
 export const make = Effect.gen(function* () {
@@ -671,13 +678,12 @@ export const make = Effect.gen(function* () {
       const status = STATUSES[input.state];
       const search = input.query?.trim();
       const key = search?.toLowerCase();
-      const { issues: resolvedIssues, chosenLinked } = yield* listResolvedIssues(
+      const { issues: found, chosenLinked } = yield* listResolvedIssues(
         "listIssues",
         input.scope,
         status,
         search || undefined,
       );
-      const found = new Map(resolvedIssues);
       // zban searches titles and bodies, never keys.
       if (key !== undefined && isIssueKey(key)) {
         const resolved = chosenLinked.get(key);
@@ -784,7 +790,8 @@ export const make = Effect.gen(function* () {
               Effect.orElseSucceed(() => null),
             )
           : null;
-      const reverseSource = loaded.folder === input.scope ? issue : (scopeIssue ?? issue);
+      const reverseSource =
+        loaded.folder === input.scope ? issue : (scopeIssue ?? EMPTY_REVERSE_LINKS);
       const projectFolderClosed =
         loaded.folder === input.scope
           ? summary.state.category === "closed"
@@ -802,6 +809,7 @@ export const make = Effect.gen(function* () {
         ).pipe(Effect.orElseSucceed((): ReadonlyArray<IssueSummary> => []));
         for (const item of linkedSummaries) linked.set(item.id.toLowerCase(), item);
       }
+      // Safe while edit is false; enabling edits later must strip this generated footer first.
       const body = formatIssueBody({ scope: input.scope, issue, relations, linked });
       return {
         ...summary,
