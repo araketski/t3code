@@ -203,14 +203,7 @@ function parseChecklistLines(lines: ReadonlyArray<string>): ReadonlyArray<Checkl
   return lines.map((line) => {
     const trimmed = line.trim();
     if (fenceChar !== null) {
-      if (
-        trimmed.startsWith(fenceChar.repeat(fenceLength)) &&
-        /^[`~]+\s*$/.test(trimmed) &&
-        trimmed
-          .replace(/\s+$/, "")
-          .split("")
-          .every((c) => c === fenceChar)
-      ) {
+      if (trimmed.length >= fenceLength && [...trimmed].every((c) => c === fenceChar)) {
         fenceChar = null;
         fenceLength = 0;
       }
@@ -220,7 +213,7 @@ function parseChecklistLines(lines: ReadonlyArray<string>): ReadonlyArray<Checkl
     if (open !== null) {
       const marker = open[1]!;
       const char = marker[0] as "`" | "~";
-      if (char === "~" || !line.slice(open.index + marker.length).includes("`")) {
+      if (char === "~" || !line.slice(open[0].length).includes("`")) {
         fenceChar = char;
         fenceLength = marker.length;
         return null;
@@ -249,6 +242,29 @@ function countByLabel(
   return counts;
 }
 
+function collectBagTransitions(
+  oldEntries: ReadonlyArray<ChecklistEntry | null>,
+  newEntries: ReadonlyArray<ChecklistEntry | null>,
+  ticked: string[],
+  unticked: string[],
+): void {
+  const oldChecked = countByLabel(oldEntries, true);
+  const oldUnchecked = countByLabel(oldEntries, false);
+  const newChecked = countByLabel(newEntries, true);
+  const newUnchecked = countByLabel(newEntries, false);
+  const labels = new Set<string>();
+  for (const entry of newEntries) if (entry !== null) labels.add(entry.label);
+  for (const entry of oldEntries) if (entry !== null) labels.add(entry.label);
+  for (const label of labels) {
+    const checkedDelta = (newChecked.get(label) ?? 0) - (oldChecked.get(label) ?? 0);
+    const uncheckedDelta = (newUnchecked.get(label) ?? 0) - (oldUnchecked.get(label) ?? 0);
+    const tickedCount = Math.min(Math.max(0, checkedDelta), Math.max(0, -uncheckedDelta));
+    for (let i = 0; i < tickedCount; i += 1) ticked.push(label);
+    const untickedCount = Math.min(Math.max(0, uncheckedDelta), Math.max(0, -checkedDelta));
+    for (let i = 0; i < untickedCount; i += 1) unticked.push(label);
+  }
+}
+
 export function extractChecklistDiff(
   replaceOld: ReadonlyArray<string>,
   replaceNew: ReadonlyArray<string>,
@@ -273,6 +289,8 @@ export function extractChecklistDiff(
     const newEntries = parseChecklistLines(newLines);
     if (oldLines.length === newLines.length) {
       let hasOtherEdit = false;
+      const unmatchedOld: Array<ChecklistEntry | null> = [];
+      const unmatchedNew: Array<ChecklistEntry | null> = [];
       for (let lineIndex = 0; lineIndex < oldLines.length; lineIndex += 1) {
         if (oldLines[lineIndex] === newLines[lineIndex]) continue;
         const before = oldEntries[lineIndex] ?? null;
@@ -287,26 +305,17 @@ export function extractChecklistDiff(
           else unticked.push(after.label);
         } else {
           hasOtherEdit = true;
+          unmatchedOld.push(before);
+          unmatchedNew.push(after);
         }
       }
-      if (hasOtherEdit) descriptionEdits.push({ oldText, newText });
+      if (hasOtherEdit) {
+        collectBagTransitions(unmatchedOld, unmatchedNew, ticked, unticked);
+        descriptionEdits.push({ oldText, newText });
+      }
       continue;
     }
-    const oldChecked = countByLabel(oldEntries, true);
-    const oldUnchecked = countByLabel(oldEntries, false);
-    const newChecked = countByLabel(newEntries, true);
-    const newUnchecked = countByLabel(newEntries, false);
-    const labels = new Set<string>();
-    for (const entry of newEntries) if (entry !== null) labels.add(entry.label);
-    for (const entry of oldEntries) if (entry !== null) labels.add(entry.label);
-    for (const label of labels) {
-      const checkedDelta = (newChecked.get(label) ?? 0) - (oldChecked.get(label) ?? 0);
-      const uncheckedDelta = (newUnchecked.get(label) ?? 0) - (oldUnchecked.get(label) ?? 0);
-      const tickedCount = Math.min(Math.max(0, checkedDelta), Math.max(0, -uncheckedDelta));
-      for (let i = 0; i < tickedCount; i += 1) ticked.push(label);
-      const untickedCount = Math.min(Math.max(0, uncheckedDelta), Math.max(0, -checkedDelta));
-      for (let i = 0; i < untickedCount; i += 1) unticked.push(label);
-    }
+    collectBagTransitions(oldEntries, newEntries, ticked, unticked);
     descriptionEdits.push({ oldText, newText });
   }
   return { ticked, unticked, descriptionEdits };

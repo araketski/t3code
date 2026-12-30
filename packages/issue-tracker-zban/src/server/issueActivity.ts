@@ -64,36 +64,24 @@ export function issueActivity(
 
   let closingCall: IssueToolCall | null = null;
   if (closed && issue.closedAt !== null) {
-    // zban preserves closed_at on done -> cancelled, so the first match owns the closing.
+    // zban preserves closed_at on done -> cancelled, so the first chronological match owns closing.
     closingCall =
       calls.find(
         (call) =>
           isClosingStatus(call.changes.status) &&
-          call.outputClosedAt !== null &&
-          Date.parse(call.outputClosedAt) === closedAtMs,
+          (call.outputClosedAt !== null
+            ? Date.parse(call.outputClosedAt) === closedAtMs
+            : Number.isFinite(closedAtMs) && Math.abs(Date.parse(call.at) - closedAtMs) <= 10_000),
       ) ?? null;
-    if (closingCall === null) {
-      closingCall =
-        calls.find(
-          (call) =>
-            isClosingStatus(call.changes.status) &&
-            call.outputClosedAt === null &&
-            Number.isFinite(closedAtMs) &&
-            Math.abs(Date.parse(call.at) - closedAtMs) <= 10_000,
-        ) ?? null;
-    }
   }
 
+  const recentCalls = calls.slice(-MAX_CALL_ENTRIES);
   const boundedCalls =
     calls.length <= MAX_CALL_ENTRIES
       ? calls
-      : [
-          ...(closingCall !== null &&
-          !calls.slice(-MAX_CALL_ENTRIES).some((call) => call.id === closingCall.id)
-            ? [closingCall]
-            : []),
-          ...calls.slice(-MAX_CALL_ENTRIES),
-        ];
+      : closingCall !== null && !recentCalls.some((call) => call.id === closingCall.id)
+        ? [closingCall, ...calls.slice(-(MAX_CALL_ENTRIES - 1))]
+        : recentCalls;
 
   const threadById = new Map(threads.map((thread) => [thread.id, thread]));
   const threadsWithActivity = new Set<ThreadId>();

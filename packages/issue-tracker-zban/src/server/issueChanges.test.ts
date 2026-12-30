@@ -560,20 +560,22 @@ it("recognizes OpenCode 2 prefixed zban tools and rejects other prefixed servers
 });
 
 // @mara verifies REQ-ZBAN-ACTIVITY
-it("matches zban checklist markers, ignores fenced code, and keeps opposite duplicate transitions", () => {
+it("matches zban checklist markers, ignores fenced code, and keeps reordered and duplicate transitions", () => {
   const diff = extractChecklistDiff(
     [
-      "* [ ] Star task\n+ [ ] Plus task\n1. [ ] Numbered task\n```md\n- [ ] Fenced example\n```",
+      "* [ ] Star task\n+ [ ] Plus task\n1. [ ] Numbered task\n```md\n- [ ] Fenced example\n```\n  ```md\n  - [ ] Indented fenced example\n  ```",
       "- [ ] Duplicate\n- [x] Duplicate",
+      "- [ ] First\n- [ ] Second",
     ],
     [
-      "* [x] Star task\n+ [x] Plus task\n1. [x] Numbered task\n```md\n- [x] Fenced example\n```",
+      "* [x] Star task\n+ [x] Plus task\n1. [x] Numbered task\n```md\n- [x] Fenced example\n```\n  ```md\n  - [x] Indented fenced example\n  ```",
       "- [x] Duplicate\n- [ ] Duplicate",
+      "- [ ] Second\n- [x] First",
     ],
   );
-  expect(diff.ticked).toEqual(["Star task", "Plus task", "Numbered task", "Duplicate"]);
+  expect(diff.ticked).toEqual(["Star task", "Plus task", "Numbered task", "Duplicate", "First"]);
   expect(diff.unticked).toEqual(["Duplicate"]);
-  expect(diff.descriptionEdits).toHaveLength(1);
+  expect(diff.descriptionEdits).toHaveLength(2);
 });
 
 // @mara verifies REQ-ZBAN-ACTIVITY

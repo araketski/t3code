@@ -458,4 +458,45 @@ it("keeps closing attribution on the original closer when a later call changes d
       firstLine: "Added Note, moved to cancelled in <t3-thread://v1/second>",
     },
   ]);
+
+  // Same guarantee when the original closing call had its output omitted.
+  const omittedOutputActivity = issueActivity(
+    closedIssue(closedAt),
+    [thread("first", null, "completed"), thread("second", null, "completed")],
+    [{ ...firstCloser, outputClosedAt: null }, laterCancel],
+    "/work/app",
+  );
+  expect(omittedOutputActivity.comments.map(({ id, body }) => [id, body.split("\n")[0]])).toEqual([
+    ["closed", "Closed in <t3-thread://v1/first>"],
+    ["call:later-cancel", "Added Note, moved to cancelled in <t3-thread://v1/second>"],
+  ]);
+
+  // Even when an older combined closing call precedes >200 later updates, total call entries stay <= 200.
+  const oldCombinedClose = call({
+    id: "old-close",
+    threadId: ThreadId.make("first"),
+    at: "2026-12-02T10:00:00.400Z",
+    changes: { status: "done", priority: "high" },
+    outputClosedAt: closedAt,
+  });
+  const manyUpdates = Array.from({ length: 205 }, (_, i) =>
+    call({
+      id: `u-${i}`,
+      threadId: ThreadId.make("second"),
+      at: `2026-12-03T00:${String(Math.floor(i / 60)).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}.000Z`,
+      changes: { priority: "low" },
+    }),
+  );
+  const capped = issueActivity(
+    closedIssue(closedAt),
+    [thread("first", null, "completed"), thread("second", null, "completed")],
+    [oldCombinedClose, ...manyUpdates],
+    "/work/app",
+  );
+  const callComments = capped.comments.filter(({ id }) => id.startsWith("call:"));
+  expect(callComments.length).toBe(200);
+  expect(callComments[0]?.id).toBe("call:old-close");
+  expect(capped.comments.find(({ id }) => id === "closed")?.body).toBe(
+    "Closed in <t3-thread://v1/first>",
+  );
 });
