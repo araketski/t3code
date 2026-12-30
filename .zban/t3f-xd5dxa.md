@@ -2,6 +2,9 @@
 title: Show pull requests and a true update time on zban issues
 status: todo
 type: feature
+parent: t3f-46b71s
+blocked_by:
+  - t3f-7mzxee
 discovered_from: t3f-hax4cy
 created_at: 2026-12-30T00:33:37Z
 ---
@@ -16,7 +19,7 @@ Settle first: a thread can be linked to several issues and several pull requests
 
 ## Update time
 
-zban records no update time, so the tracker reports the creation time as `updatedAt`. The list sorts by it, so an issue changed today stays far down. Use the time of the last commit that changed the issue file, or of an edit not yet committed. A file's own time is not enough, as a checkout changes it.
+zban records no update time, so the tracker reports the creation time as `updatedAt`. The list sorts by it, so an issue changed today stays far down. Use the time of the last commit that changed the issue file, in the copy that `t3f-7mzxee` chooses. For an edit not yet committed, use the file's own time. For a committed file that time is no guide, as a checkout changes it. The stored zban calls are not used, because they miss edits.
 
 The list reads every issue of a folder, so get all commit times in one git call and measure it on a project with about 700 issues. Page cursors use the creation time today and must follow the new order.
 

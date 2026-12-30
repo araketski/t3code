@@ -2,6 +2,9 @@
 title: Show what changed on a zban issue, and in which thread
 status: todo
 type: feature
+parent: t3f-46b71s
+blocked_by:
+  - t3f-7mzxee
 discovered_from: t3f-hax4cy
 created_at: 2026-12-30T00:33:43Z
 ---
@@ -25,6 +28,10 @@ The stored `create_issue` and `update_issue` calls are the main source. Measured
 | Title                                      | 81        |
 | Priority, tags, type                       | about 60  |
 
+The calls are history only. They never decide the title, status, tasks or links that the panel shows, which come from the current copy of the file (`t3f-7mzxee`). For 133 of 565 issues the last recorded status differs from the file on `main`, because edits outside recorded calls are missing.
+
+Build this after `t3f-7mzxee`. Before it, Activity would say "moved to done" while the panel still shows the project folder's older status.
+
 Git is a weak source. Pull requests are squash-merged, so in four projects only 20 of 1,085 issues show ticks in more than one commit on the main branch.
 
 ## What Activity shows
@@ -45,14 +52,18 @@ Build it in two steps: first created, status, ticked tasks, added sections and t
 ## Limits to state in the requirement
 
 - Changes made with the `zban` shell command, by hand, on another machine or in a thread that is not linked are missing.
+- An entry can describe a change that the current copy lacks, for example from an abandoned worktree.
 - A link shows in the Activity of the issue that was changed, not of the other one. `t3f-w6kaw5` shows current links on both.
+
+The file also decides the closing. A closed issue has one "Closed" entry, at the time in the file. If a recorded call closed it, that entry names its thread, and the call's own entry leaves the closing out. An earlier closing that was undone stays an ordinary status change.
 
 Decide whether the "Linked from" and "Worked on it in" entries stay when the same thread also has entries of its own.
 
 - [ ] Activity shows creation, status, ticked tasks, added sections and title changes, each with its thread
 - [ ] One call gives one entry, and a failed call gives none
 - [ ] A call that only mentions another issue's key adds nothing to that issue
-- [ ] The "Closed" entry is not shown twice
+- [ ] The "Closed" entry is shown once, with the time from the file and the thread from the call
+- [ ] The recorded calls change nothing in the panel outside Activity
 - [ ] Activity shows link, description, priority, tag and type changes
 - [ ] The time to open an issue is measured on the largest real thread and written here
 - [ ] An issue still opens when the calls cannot be read
