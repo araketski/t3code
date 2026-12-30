@@ -1,6 +1,6 @@
 ---
 title: Show what changed on a zban issue, and in which thread
-status: todo
+status: in-progress
 type: feature
 parent: t3f-46b71s
 blocked_by:

@@ -198,7 +198,9 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  return ZbanThreads.ZbanThreads.of({ linkedTo, linkedWorktrees });
+  const issueCalls: ZbanThreads.ZbanThreads["Service"]["issueCalls"] = () => Effect.succeed([]);
+
+  return ZbanThreads.ZbanThreads.of({ linkedTo, linkedWorktrees, issueCalls });
 });
 
 export const layer = Layer.effect(ZbanThreads.ZbanThreads, make).pipe(

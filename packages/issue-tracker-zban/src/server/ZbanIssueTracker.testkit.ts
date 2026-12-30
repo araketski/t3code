@@ -236,6 +236,7 @@ const makeTestThreads = (
     }
     return Effect.succeed(new Map([...grouped].map(([key, paths]) => [key, [...paths]])));
   },
+  issueCalls: () => Effect.succeed([]),
 });
 
 export const makeTestTracker = (
