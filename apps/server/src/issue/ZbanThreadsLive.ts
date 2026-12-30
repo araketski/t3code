@@ -28,6 +28,18 @@ const decodeWork = Schema.decodeUnknownEffect(
   ),
 );
 
+const decodeLinkedWorktrees = Schema.decodeUnknownEffect(
+  Schema.Array(
+    Schema.Struct({
+      tracker: Schema.NullOr(Schema.String),
+      host: Schema.NullOr(Schema.String),
+      scope: Schema.NullOr(Schema.String),
+      key: Schema.NullOr(Schema.String),
+      worktreePath: Schema.NullOr(Schema.String),
+    }),
+  ),
+);
+
 /** `taskPrompt` opens a child's first message with its role, on this server or another one. */
 const ROLE_LINE = /^Act as the (\w+) sub-agent for this task\./;
 
@@ -45,6 +57,7 @@ function runOf(shell: OrchestrationV2ThreadShell): ZbanThreads.LinkedThread["run
   }
 }
 
+// @mara implements REQ-ZBAN-ISSUES
 // @mara implements REQ-ZBAN-ACTIVITY
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -89,6 +102,7 @@ const make = Effect.gen(function* () {
             role: task?.match(ROLE_LINE)?.[1] ?? null,
             linkedAt: link.linkedAt,
             run: runOf(shell),
+            worktreePath: shell.worktreePath,
           },
         ];
       });
@@ -103,7 +117,81 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  return ZbanThreads.ZbanThreads.of({ linkedTo });
+  const linkedWorktrees = Effect.fn("ZbanThreadsLive.linkedWorktrees")(
+    function* (input: { readonly scope: string; readonly keys?: ReadonlyArray<string> }) {
+      const keys = input.keys;
+      if (keys !== undefined && keys.length === 0) return new Map<string, ReadonlyArray<string>>();
+      const rows = yield* sql`
+        SELECT
+          json_extract(link.value, '$.tracker') AS tracker,
+          json_extract(link.value, '$.host') AS host,
+          json_extract(link.value, '$.scope') AS scope,
+          json_extract(link.value, '$.key') AS key,
+          json_extract(t.payload_json, '$.worktreePath') AS "worktreePath"
+        FROM orchestration_v2_projection_threads AS t
+        JOIN json_each(t.payload_json, '$.issues') AS link
+        WHERE t.deleted_at IS NULL
+          AND (CASE WHEN json_valid(t.payload_json)
+               THEN json_type(t.payload_json, '$.issues[0]')
+               END) IS NOT NULL
+          AND json_extract(t.payload_json, '$.worktreePath') IS NOT NULL
+          AND json_extract(t.payload_json, '$.lineage.sideChat') IS NOT 1
+          AND json_extract(link.value, '$.tracker') = ${ZBAN_KIND}
+      `.pipe(NodeSqliteClient.readOnly, Effect.flatMap(decodeLinkedWorktrees));
+      const wanted =
+        keys === undefined ? undefined : new Set(keys.map((key) => key.trim().toLowerCase()));
+      const grouped = new Map<string, Set<string>>();
+      for (const row of rows) {
+        if (
+          row.tracker !== ZBAN_KIND ||
+          row.host === null ||
+          row.scope === null ||
+          row.key === null ||
+          row.worktreePath === null ||
+          row.worktreePath.trim().length === 0
+        ) {
+          continue;
+        }
+        const key = {
+          tracker: ZBAN_KIND,
+          host: row.host,
+          scope: row.scope,
+          key: row.key,
+        };
+        if (
+          !threadIssueKeysEqual(key, {
+            tracker: ZBAN_KIND,
+            host: "zban",
+            scope: input.scope,
+            key: row.key,
+          })
+        ) {
+          continue;
+        }
+        const issueKey = row.key.trim().toLowerCase();
+        if (wanted !== undefined && !wanted.has(issueKey)) continue;
+        let paths = grouped.get(issueKey);
+        if (paths === undefined) {
+          paths = new Set();
+          grouped.set(issueKey, paths);
+        }
+        paths.add(row.worktreePath);
+      }
+      const result = new Map<string, ReadonlyArray<string>>();
+      for (const [issueKey, paths] of grouped) result.set(issueKey, [...paths]);
+      return result;
+    },
+    // An interrupted read must stay one, or the server would cache the issue without its worktrees.
+    Effect.catchCause((cause) =>
+      Cause.hasInterrupts(cause)
+        ? Effect.interrupt
+        : Effect.logWarning("Could not read the linked worktrees of zban issues.", cause).pipe(
+            Effect.as<ReadonlyMap<string, ReadonlyArray<string>>>(new Map()),
+          ),
+    ),
+  );
+
+  return ZbanThreads.ZbanThreads.of({ linkedTo, linkedWorktrees });
 });
 
 export const layer = Layer.effect(ZbanThreads.ZbanThreads, make).pipe(
