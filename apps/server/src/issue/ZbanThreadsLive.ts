@@ -119,6 +119,25 @@ const make = Effect.gen(function* () {
         const link = shell.issues?.find((candidate) => threadIssueKeysEqual(candidate, key));
         if (link === undefined) return [];
         const { model, task } = work.get(shell.id) ?? { model: null, task: null };
+        const pullRequests: ReadonlyArray<ZbanThreads.LinkedThreadPullRequest> = (
+          shell.pullRequests ?? []
+        ).flatMap((pr) =>
+          pr.source === "stack-dismissed"
+            ? []
+            : [
+                {
+                  repository: pr.repository,
+                  number: pr.number,
+                  url: pr.url,
+                  title: pr.snapshot?.title ?? null,
+                  headBranch: pr.snapshot?.headBranch ?? null,
+                  state: pr.snapshot?.state ?? null,
+                  isDraft: pr.snapshot?.isDraft ?? false,
+                  linkedAt: pr.linkedAt,
+                  syncedAt: pr.snapshot?.syncedAt ?? null,
+                },
+              ],
+        );
         return [
           {
             id: shell.id,
@@ -128,7 +147,7 @@ const make = Effect.gen(function* () {
             run: runOf(shell),
             worktreePath: shell.worktreePath,
             issueCount: shell.issues?.length ?? 0,
-            pullRequests: [],
+            pullRequests,
           },
         ];
       });
