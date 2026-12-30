@@ -1,6 +1,6 @@
 ---
 title: Open the upstream sync PR automatically when a new nightly appears
-status: todo
+status: in-progress
 type: feature
 discovered_from: t3f-3rjqv6
 created_at: 2026-12-29T20:33:59Z

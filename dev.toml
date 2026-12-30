@@ -13,6 +13,10 @@ run = "vp run build:desktop"
 run = "scripts/fork/build-release"
 weight = "light"
 
+[task.sync-upstream]
+run = "scripts/fork/sync-upstream"
+weight = "light"
+
 [task.test]
 run = "vp test run"
 
