@@ -1,28 +1,59 @@
 ---
-title: Show a zban issue's status history from git in Activity
+title: Show what changed on a zban issue, and in which thread
 status: todo
 type: feature
-related:
-  - t3f-7mzxee
 discovered_from: t3f-hax4cy
 created_at: 2026-12-30T00:33:43Z
 ---
 
-Activity lists the threads linked to an issue and its closing. An ordinary tracker also shows when an issue was started, reopened or renamed. zban keeps no history, but the issue file's git history has it.
+Activity lists the threads linked to an issue and its closing. An ordinary tracker also shows what changed: status, tasks, text, links. zban keeps no history, but T3 Code stores each call an agent makes to zban's MCP tools, with its time, its thread and its input.
 
-T3 Code's issue events have the kinds `state-changed`, `closed`, `reopened`, `renamed`, `labeled` and `unlabeled`, and the panel already draws events among the comments. Read the commits that changed the issue file and compare the header fields of neighbouring versions.
+## Source
 
-## Limits to know
+The stored `create_issue` and `update_issue` calls are the main source. Measured on 2026-12-30 in the owner's database: 3,892 calls since 12 November, all readable, about 1% failed.
 
-- The history is only as fine as the commits. Pull requests are squash-merged, so many issues first appear on the main branch as `done`: 78 of 107 in one of the owner's projects. The steps before that exist only on the branch.
-- This is why it is related to `t3f-7mzxee`, which reads linked worktrees. Do that one first and share its git code, then a running branch shows its steps until the merge.
-- A closed issue's file moves to `.zban/archive/`, so the history must follow both paths.
-- Commits name the person who runs the agents, not the agent. Leave the actor out, or decide what to show.
+| Change                                     | Calls     |
+| ------------------------------------------ | --------- |
+| Text added at the end                      | 1,404     |
+| Status                                     | 1,291     |
+| Tasks ticked                               | 968       |
+| Issue created                              | 946       |
+| Description edited, with old and new text  | 524       |
+| Links added or removed                     | about 155 |
+| Description replaced, without the old text | 145       |
+| Handoff note                               | 84        |
+| Title                                      | 81        |
+| Priority, tags, type                       | about 60  |
 
-Measure first how many issues would show more than their creation and closing. If it is few, cancel this issue.
+Git is a weak source. Pull requests are squash-merged, so in four projects only 20 of 1,085 issues show ticks in more than one commit on the main branch.
 
-- [ ] The share of issues with a useful history is measured, and the owner agrees to go on
-- [ ] Activity shows status, title and tag changes with their times, in order with the linked threads
+## What Activity shows
+
+- One entry per call, however much it changed, such as "Ticked 3 tasks, added Summary of Changes, moved to done", with a link to the thread.
+- The names of ticked tasks. Added text and old and new text are shortened or folded. Check first what the panel's Markdown can fold.
+- No entry for a failed call or for bookkeeping, such as removing a handoff note.
+
+Build it in two steps: first created, status, ticked tasks, added sections and title, then links, description changes and the rest.
+
+## Constraints
+
+- Read only the threads linked to the issue. One pass over every stored call takes about 15 seconds. Measure the time to open an issue on a lead's long thread.
+- Take the issue key from the call's own input, never from a mention elsewhere in it. `ZbanThreadsLive.ts` made that mistake with roles before its review.
+- Codex and Claude store the tool under different names (`zban.update_issue`, `mcp__zban__update_issue`). Cover every provider the owner uses.
+- The logic stays in `packages/issue-tracker-zban` and fork-owned server files (ADR-1). Nothing is written to the issue file (ADR-5).
+
+## Limits to state in the requirement
+
+- Changes made with the `zban` shell command, by hand, on another machine or in a thread that is not linked are missing.
+- A link shows in the Activity of the issue that was changed, not of the other one. `t3f-w6kaw5` shows current links on both.
+
+Decide whether the "Linked from" and "Worked on it in" entries stay when the same thread also has entries of its own.
+
+- [ ] Activity shows creation, status, ticked tasks, added sections and title changes, each with its thread
+- [ ] One call gives one entry, and a failed call gives none
+- [ ] A call that only mentions another issue's key adds nothing to that issue
 - [ ] The "Closed" entry is not shown twice
-- [ ] An issue still opens without git or without commits
-- [ ] REQ-ZBAN-ACTIVITY describes the events
+- [ ] Activity shows link, description, priority, tag and type changes
+- [ ] The time to open an issue is measured on the largest real thread and written here
+- [ ] An issue still opens when the calls cannot be read
+- [ ] REQ-ZBAN-ACTIVITY describes the entries and the limits
