@@ -3,9 +3,14 @@ import { expect, it } from "@effect/vitest";
 import {
   chooseCurrentCopy,
   detectHashAlgorithm,
+  dirtyIssuePathsStatusArgs,
   gitBlobHash,
   issueHistoryLogArgs,
+  issueUpdateTimesLogArgs,
+  parseDirtyIssuePaths,
   parseIssueHistoryBlobs,
+  parseIssueUpdateTimes,
+  toIsoUtc,
   warningIssueKeys,
   type IssueCopyCandidate,
 } from "./copyChoice.ts";
@@ -243,4 +248,82 @@ it("hashes SHA-256 blobs, parses raw git log tokens, detects algorithm, and read
       { path: "/repo/.zban/config.toml" },
     ]),
   ).toEqual(new Set(["app-aaaaaa", "app-bbbbbb"]));
+});
+
+// @mara verifies REQ-ZBAN-ISSUES
+it("normalizes ISO strings, offsets, and epoch milliseconds to UTC", () => {
+  expect(toIsoUtc("2024-01-01T00:00:00Z")).toBe("2024-01-01T00:00:00.000Z");
+  expect(toIsoUtc("2024-01-01T01:00:00+01:00")).toBe("2024-01-01T00:00:00.000Z");
+  expect(toIsoUtc(1704067200000)).toBe("2024-01-01T00:00:00.000Z");
+  expect(toIsoUtc("not-a-date")).toBe("not-a-date");
+});
+
+// @mara verifies REQ-ZBAN-ISSUES
+it("parses issue update times across archive moves and subdirectories", () => {
+  expect(issueUpdateTimesLogArgs("HEAD", "sub/.zban/")).toEqual([
+    "--literal-pathspecs",
+    "log",
+    "--format=tformat:%x1e%ct",
+    "--diff-filter=AMCT",
+    "--name-only",
+    "-z",
+    "--no-renames",
+    "HEAD",
+    "--",
+    "sub/.zban/",
+  ]);
+
+  const stdout = [
+    "stray-before-time.md",
+    "\x1e1704070800",
+    "\nsub/.zban/archive/t3f-a.md",
+    "\x1e1704067200",
+    "\nsub/.zban/t3f-a.md",
+    "sub/.zban/t3f-b.md",
+    "sub/.zban/config.toml",
+    "other/.zban/t3f-a.md",
+    "\x1e1704074400abc",
+    "\nsub/.zban/t3f-c.md",
+    "\x1e1704074400",
+    "\nsub/.zban/nested/t3f-d.md",
+  ].join("\0");
+  expect(parseIssueUpdateTimes(stdout, "sub/.zban/")).toEqual(
+    new Map([
+      ["t3f-a", "2024-01-01T01:00:00.000Z"],
+      ["t3f-b", "2024-01-01T00:00:00.000Z"],
+    ]),
+  );
+});
+
+// @mara verifies REQ-ZBAN-ISSUES
+it("parses dirty issue paths, skips deleted files and rename sources, and respects subdirectories", () => {
+  expect(dirtyIssuePathsStatusArgs("sub/.zban/")).toEqual([
+    "--literal-pathspecs",
+    "status",
+    "--porcelain=v1",
+    "-z",
+    "--untracked-files=all",
+    "--",
+    "sub/.zban/",
+  ]);
+
+  const stdout = [
+    " M sub/.zban/T3F-A.md",
+    "A  sub/.zban/t3f-b.md",
+    "?? sub/.zban/t3f-c.md",
+    "R  sub/.zban/t3f-d-new.md",
+    "sub/.zban/t3f-d-old.md",
+    " D sub/.zban/t3f-e.md",
+    "D  sub/.zban/t3f-f.md",
+    " M sub/.zban/archive/t3f-g.md",
+    " M other/.zban/t3f-h.md",
+    " M sub/.zban/config.toml",
+  ].join("\0");
+  expect(parseDirtyIssuePaths(stdout, "sub/.zban/")).toEqual([
+    { key: "t3f-a", relativePath: "sub/.zban/T3F-A.md" },
+    { key: "t3f-b", relativePath: "sub/.zban/t3f-b.md" },
+    { key: "t3f-c", relativePath: "sub/.zban/t3f-c.md" },
+    { key: "t3f-d-new", relativePath: "sub/.zban/t3f-d-new.md" },
+    { key: "t3f-g", relativePath: "sub/.zban/archive/t3f-g.md" },
+  ]);
 });
