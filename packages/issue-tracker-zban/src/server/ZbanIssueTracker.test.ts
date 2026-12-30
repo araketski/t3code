@@ -84,6 +84,7 @@ it.effect("reads the issues of T3 project folders, and of no other folder on the
           ),
         issueHistoryBlobs: () =>
           Effect.succeed(new Map<string, ReadonlyMap<string, ReadonlySet<string>>>()),
+        issueUpdateTimes: () => Effect.succeed(new Map<string, ReadonlyMap<string, string>>()),
         list: Effect.succeed([
           { title: "App", root },
           { title: "Nested", root: nested },
@@ -104,6 +105,8 @@ it.effect("reads the issues of T3 project folders, and of no other folder on the
                     role: "implementation",
                     run: "active",
                     worktreePath: null,
+                    issueCount: 1,
+                    pullRequests: [],
                   },
                 ]
               : [],

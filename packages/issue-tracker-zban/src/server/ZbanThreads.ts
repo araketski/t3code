@@ -1,6 +1,22 @@
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { PullRequestState } from "@t3tools/contracts/pullRequest";
+
+/** A pull request linked to one of an issue's linked T3 threads. */
+export interface LinkedThreadPullRequest {
+  /** Canonical host-aware identity (e.g. `github.com/owner/repo#12`). */
+  readonly key: string;
+  readonly repository: string;
+  readonly number: number;
+  readonly url: string;
+  readonly title: string | null;
+  readonly headBranch: string | null;
+  readonly state: PullRequestState | null;
+  readonly isDraft: boolean;
+  readonly linkedAt: string;
+  readonly syncedAt: string | null;
+}
 
 /** A T3 thread that an issue is linked to. */
 export interface LinkedThread {
@@ -13,6 +29,10 @@ export interface LinkedThread {
   readonly run: "active" | "completed" | "failed" | "stopped" | null;
   /** The thread's worktree folder when it works outside the project root, or null. */
   readonly worktreePath: string | null;
+  /** Number of issues currently linked to this thread, used to disambiguate its pull requests. */
+  readonly issueCount: number;
+  /** Non-dismissed pull requests linked to this thread. */
+  readonly pullRequests: ReadonlyArray<LinkedThreadPullRequest>;
 }
 
 /** Structured mutation fields captured from a completed zban MCP `create_issue` or `update_issue` call. */

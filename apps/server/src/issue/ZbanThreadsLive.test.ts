@@ -171,6 +171,195 @@ it.effect("tells what each linked thread was asked to do, how it stands and whic
   }).pipe(Effect.provide(layerTest)),
 );
 
+// @mara verifies REQ-ZBAN-ACTIVITY
+it.effect("exposes linked thread pull requests and issue counts", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const { linkedTo } = yield* ZbanThreads.ZbanThreads;
+    const now = DateTime.makeUnsafe("2026-12-01T00:00:00.000Z");
+    const link: ThreadIssueLink = {
+      tracker: ZBAN_KIND,
+      host: "zban",
+      scope: "/work/app",
+      key: "APP-K3X9MQ",
+      projectId: ProjectId.make("project-1"),
+      url: "zban:///work/app/app-k3x9mq",
+      source: "agent",
+      linkedAt: "2026-12-01T00:00:00.000Z",
+      displayKey: "app-k3x9mq",
+      title: "An issue",
+    };
+    const otherLink: ThreadIssueLink = {
+      ...link,
+      key: "APP-OTHER1",
+      url: "zban:///work/app/app-other1",
+      displayKey: "app-other1",
+      title: "Another issue",
+    };
+    yield* store.apply(
+      threadCreatedEvent(
+        "event:one",
+        makeThread(ThreadId.make("one"), now, {
+          issues: [link],
+          pullRequests: [
+            {
+              host: "github.com",
+              repository: "araketski/t3code",
+              number: 12,
+              url: "https://github.com/araketski/t3code/pull/12",
+              source: "manual",
+              linkedAt: "2026-12-01T00:00:00.000Z",
+              snapshot: {
+                state: "merged",
+                title: "Ship linked pull requests",
+                headBranch: "feat/linked-prs",
+                baseBranch: "main",
+                isDraft: false,
+                updatedAt: "2026-12-01T00:00:00.000Z",
+                syncedAt: "2026-12-01T00:05:00.000Z",
+              },
+              stack: null,
+            },
+            {
+              host: "github.com",
+              repository: "araketski/t3code",
+              number: 13,
+              url: "https://github.com/araketski/t3code/pull/13",
+              source: "agent",
+              linkedAt: "2026-12-01T00:00:00.000Z",
+              snapshot: null,
+              stack: null,
+            },
+            {
+              host: "github.com",
+              repository: "araketski/t3code",
+              number: 14,
+              url: "https://github.com/araketski/t3code/pull/14",
+              source: "stack-dismissed",
+              linkedAt: "2026-12-01T00:00:00.000Z",
+              snapshot: {
+                state: "closed",
+                title: "Dismissed pull request",
+                headBranch: "feat/dismissed",
+                baseBranch: "main",
+                isDraft: false,
+                updatedAt: "2026-12-01T00:00:00.000Z",
+                syncedAt: "2026-12-01T00:05:00.000Z",
+              },
+              stack: null,
+            },
+          ],
+        }),
+      ),
+    );
+    yield* store.apply(
+      threadCreatedEvent(
+        "event:two",
+        makeThread(ThreadId.make("two"), now, {
+          issues: [link, otherLink],
+          pullRequests: [
+            {
+              host: "github.com",
+              repository: "araketski/t3code",
+              number: 20,
+              url: "https://github.com/araketski/t3code/pull/20",
+              source: "created",
+              linkedAt: "2026-12-01T00:00:00.000Z",
+              snapshot: {
+                state: "open",
+                title: "Draft linked pull request",
+                headBranch: "feat/draft",
+                baseBranch: "main",
+                isDraft: true,
+                updatedAt: "2026-12-01T00:00:00.000Z",
+                syncedAt: "2026-12-01T00:06:00.000Z",
+              },
+              stack: null,
+            },
+            {
+              host: "gitlab.com",
+              repository: "araketski/t3code",
+              number: 20,
+              url: "https://gitlab.com/araketski/t3code/-/merge_requests/20",
+              source: "agent",
+              linkedAt: "2026-12-01T00:01:00.000Z",
+              snapshot: {
+                state: "open",
+                title: "GitLab mirror MR",
+                headBranch: "feat/gitlab-draft",
+                baseBranch: "main",
+                isDraft: false,
+                updatedAt: "2026-12-01T00:01:00.000Z",
+                syncedAt: "2026-12-01T00:07:00.000Z",
+              },
+              stack: null,
+            },
+          ],
+        }),
+      ),
+    );
+
+    const threads = yield* linkedTo({ scope: "/work/app", key: "app-k3x9mq" });
+    const one = threads.find(({ id }) => id === "one");
+    expect(one?.issueCount).toBe(1);
+    expect(one?.pullRequests).toEqual([
+      {
+        key: "github.com/araketski/t3code#12",
+        repository: "araketski/t3code",
+        number: 12,
+        url: "https://github.com/araketski/t3code/pull/12",
+        title: "Ship linked pull requests",
+        headBranch: "feat/linked-prs",
+        state: "merged",
+        isDraft: false,
+        linkedAt: "2026-12-01T00:00:00.000Z",
+        syncedAt: "2026-12-01T00:05:00.000Z",
+      },
+      {
+        key: "github.com/araketski/t3code#13",
+        repository: "araketski/t3code",
+        number: 13,
+        url: "https://github.com/araketski/t3code/pull/13",
+        title: null,
+        headBranch: null,
+        state: null,
+        isDraft: false,
+        linkedAt: "2026-12-01T00:00:00.000Z",
+        syncedAt: null,
+      },
+    ]);
+
+    const two = threads.find(({ id }) => id === "two");
+    expect(two?.issueCount).toBe(2);
+    expect(two?.pullRequests).toEqual([
+      {
+        key: "github.com/araketski/t3code#20",
+        repository: "araketski/t3code",
+        number: 20,
+        url: "https://github.com/araketski/t3code/pull/20",
+        title: "Draft linked pull request",
+        headBranch: "feat/draft",
+        state: "open",
+        isDraft: true,
+        linkedAt: "2026-12-01T00:00:00.000Z",
+        syncedAt: "2026-12-01T00:06:00.000Z",
+      },
+      {
+        key: "gitlab.com/araketski/t3code#20",
+        repository: "araketski/t3code",
+        number: 20,
+        url: "https://gitlab.com/araketski/t3code/-/merge_requests/20",
+        title: "GitLab mirror MR",
+        headBranch: "feat/gitlab-draft",
+        state: "open",
+        isDraft: false,
+        linkedAt: "2026-12-01T00:01:00.000Z",
+        syncedAt: "2026-12-01T00:07:00.000Z",
+      },
+    ]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 // @mara verifies REQ-ZBAN-ISSUES
 it.effect("lists distinct linked thread worktree paths by lowercase issue key", () =>
   Effect.gen(function* () {

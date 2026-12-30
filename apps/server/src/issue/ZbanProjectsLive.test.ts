@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -30,14 +31,19 @@ const layer = Layer.mergeAll(ZbanProjectsLive.layer, ZbanProjectsLive.layerBindi
 
 const testGitConfig = ["-c", "user.name=t", "-c", "user.email=t@example.com"] as const;
 
-const runGitRaw = (cwd: string, args: ReadonlyArray<string>, allowNonZeroExit = false) =>
+const runGitRaw = (
+  cwd: string,
+  args: ReadonlyArray<string>,
+  options: { readonly allowNonZeroExit?: boolean; readonly env?: NodeJS.ProcessEnv } = {},
+) =>
   Effect.gen(function* () {
     const git = yield* GitVcsDriver.GitVcsDriver;
     return yield* git.execute({
       operation: "zban-projects-history-test",
       cwd,
       args: [...testGitConfig, ...args],
-      allowNonZeroExit,
+      allowNonZeroExit: options.allowNonZeroExit ?? false,
+      ...(options.env === undefined ? {} : { env: options.env }),
     });
   });
 
@@ -58,10 +64,21 @@ const initRepo = (folder: string) =>
     yield* runGit(folder, "init", "--quiet", "-b", "main");
   });
 
-const commitAll = (cwd: string, message: string) =>
+const commitAll = (cwd: string, message: string, committedAt?: string) =>
   Effect.gen(function* () {
     yield* runGit(cwd, "add", "-A");
-    yield* runGit(cwd, "commit", "--quiet", "-m", message);
+    yield* runGitRaw(
+      cwd,
+      ["commit", "--quiet", "-m", message],
+      committedAt === undefined ? {} : { env: { ...process.env, GIT_COMMITTER_DATE: committedAt } },
+    );
+  });
+
+const setFileMtime = (file: string, iso: string) =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const at = DateTime.toDateUtc(DateTime.makeUnsafe(iso));
+    yield* fileSystem.utimes(file, at, at);
   });
 
 const hashObject = (cwd: string, file: string) =>
@@ -179,38 +196,69 @@ it.effect("keeps squash merge and intermediate worktree histories apart", () =>
 
 // @mara verifies REQ-ZBAN-ISSUES
 // @mara verifies ADR-5
-it.effect("records the resolved blob of a conflicted merge", () =>
-  Effect.gen(function* () {
-    const path = yield* Path.Path;
-    const { issueHistoryBlobs } = yield* ZbanProjects.ZbanProjects;
-    const base = yield* tempBase();
-    const repo = path.join(base, "repo");
-    const other = path.join(base, "other");
-    yield* initRepo(repo);
-    yield* writeFile(path.join(repo, ".zban", "app-a.md"), "base\n");
-    yield* commitAll(repo, "base");
-    const baseBlob = yield* hashObject(repo, ".zban/app-a.md");
-    yield* runGit(repo, "worktree", "add", "--quiet", "-b", "other", other);
-    yield* writeFile(path.join(other, ".zban", "app-a.md"), "other\n");
-    const otherBlob = yield* hashObject(other, ".zban/app-a.md");
-    yield* commitAll(other, "other");
-    yield* writeFile(path.join(repo, ".zban", "app-a.md"), "main\n");
-    const mainBlob = yield* hashObject(repo, ".zban/app-a.md");
-    yield* commitAll(repo, "main");
-    const merge = yield* runGitRaw(repo, ["merge", "other"], true);
-    expect(merge.exitCode).not.toBe(0);
-    yield* writeFile(path.join(repo, ".zban", "app-a.md"), "resolved\n");
-    const resolvedBlob = yield* hashObject(repo, ".zban/app-a.md");
-    yield* commitAll(repo, "merge other");
+it.effect(
+  "records the resolved blob and update time of a conflicted merge without stamping unrelated merges",
+  () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { issueHistoryBlobs, issueUpdateTimes } = yield* ZbanProjects.ZbanProjects;
+      const base = yield* tempBase();
+      const repo = path.join(base, "repo");
+      const other = path.join(base, "other");
+      const upstream = path.join(base, "upstream");
+      yield* initRepo(repo);
+      yield* writeFile(path.join(repo, ".zban", "app-a.md"), "base\n");
+      yield* writeFile(path.join(repo, ".zban", "app-b.md"), "untouched\n");
+      yield* commitAll(repo, "base", "2026-12-01T10:00:00Z");
+      const baseBlob = yield* hashObject(repo, ".zban/app-a.md");
+      yield* runGit(repo, "worktree", "add", "--quiet", "-b", "other", other);
+      yield* writeFile(path.join(other, ".zban", "app-a.md"), "other\n");
+      const otherBlob = yield* hashObject(other, ".zban/app-a.md");
+      yield* commitAll(other, "other", "2026-12-02T10:00:00Z");
+      yield* writeFile(path.join(repo, ".zban", "app-a.md"), "main\n");
+      const mainBlob = yield* hashObject(repo, ".zban/app-a.md");
+      yield* commitAll(repo, "main", "2026-12-03T10:00:00Z");
+      const merge = yield* runGitRaw(repo, ["merge", "other"], { allowNonZeroExit: true });
+      expect(merge.exitCode).not.toBe(0);
+      yield* writeFile(path.join(repo, ".zban", "app-a.md"), "resolved\n");
+      const resolvedBlob = yield* hashObject(repo, ".zban/app-a.md");
+      yield* commitAll(repo, "merge other", "2026-12-05T10:00:00Z");
+      // An unrelated branch merge that never touched .zban/ must not stamp app-a or app-b.
+      yield* runGit(
+        repo,
+        "worktree",
+        "add",
+        "--quiet",
+        "--orphan",
+        "-b",
+        "upstream-sync",
+        upstream,
+      );
+      yield* writeFile(path.join(upstream, "README.md"), "upstream\n");
+      yield* commitAll(upstream, "upstream commit", "2026-12-06T10:00:00Z");
+      yield* runGitRaw(
+        repo,
+        ["merge", "--allow-unrelated-histories", "--no-edit", "upstream-sync"],
+        {
+          env: {
+            ...process.env,
+            GIT_AUTHOR_DATE: "2026-12-07T10:00:00Z",
+            GIT_COMMITTER_DATE: "2026-12-07T10:00:00Z",
+          },
+        },
+      );
 
-    const result = yield* issueHistoryBlobs({
-      root: repo,
-      requests: [{ folder: repo, keys: ["app-a"] }],
-    });
-    expect(result.get(repo)?.get("app-a")).toEqual(
-      new Set([baseBlob, mainBlob, otherBlob, resolvedBlob]),
-    );
-  }).pipe(Effect.scoped, Effect.provide(layer)),
+      const result = yield* issueHistoryBlobs({
+        root: repo,
+        requests: [{ folder: repo, keys: ["app-a"] }],
+      });
+      expect(result.get(repo)?.get("app-a")).toEqual(
+        new Set([baseBlob, mainBlob, otherBlob, resolvedBlob]),
+      );
+      const times = yield* issueUpdateTimes({ root: repo, folders: [repo] });
+      expect(times.get(repo)?.get("app-a")).toBe("2026-12-05T10:00:00.000Z");
+      expect(times.get(repo)?.get("app-b")).toBe("2026-12-01T10:00:00.000Z");
+    }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
 // @mara verifies REQ-ZBAN-ISSUES
@@ -335,6 +383,102 @@ it.effect("returns 64-char blob hashes for SHA-256 git repositories", () =>
     expect(result.get(repo)?.get("app-a")).toEqual(new Set([baseBlob]));
     expect(result.get(worktree)?.get("app-a")).toEqual(new Set([baseBlob, updatedBlob]));
   }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+// @mara verifies REQ-ZBAN-ISSUES
+it.effect(
+  "uses commit times for clean issues and file mtimes for modified or untracked issues",
+  () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { issueUpdateTimes } = yield* ZbanProjects.ZbanProjects;
+      const base = yield* tempBase();
+      const repo = path.join(base, "repo");
+      const committedAt = "2024-01-02T03:04:05Z";
+      const committedIso = "2024-01-02T03:04:05.000Z";
+      yield* initRepo(repo);
+      yield* writeFile(path.join(repo, ".zban", "clean.md"), "clean\n");
+      yield* writeFile(path.join(repo, ".zban", "modified.md"), "base\n");
+      yield* commitAll(repo, "base", committedAt);
+      yield* setFileMtime(path.join(repo, ".zban", "clean.md"), "2035-01-01T00:00:00Z");
+      yield* writeFile(path.join(repo, ".zban", "modified.md"), "changed\n");
+      yield* setFileMtime(path.join(repo, ".zban", "modified.md"), "2024-06-07T08:09:10Z");
+      yield* writeFile(path.join(repo, ".zban", "untracked.md"), "new\n");
+      yield* setFileMtime(path.join(repo, ".zban", "untracked.md"), "2024-07-08T09:10:11Z");
+
+      const result = yield* issueUpdateTimes({ root: repo, folders: [repo] });
+      expect(result).toEqual(
+        new Map([
+          [
+            repo,
+            new Map([
+              ["clean", committedIso],
+              ["modified", "2024-06-07T08:09:10.000Z"],
+              ["untracked", "2024-07-08T09:10:11.000Z"],
+            ]),
+          ],
+        ]),
+      );
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+// @mara verifies REQ-ZBAN-ISSUES
+it.effect("uses the archive commit time after an issue moves to archive", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const { issueUpdateTimes } = yield* ZbanProjects.ZbanProjects;
+    const base = yield* tempBase();
+    const repo = path.join(base, "repo");
+    yield* initRepo(repo);
+    yield* writeFile(path.join(repo, ".zban", "app-a.md"), "active\n");
+    yield* commitAll(repo, "active", "2024-02-03T04:05:06Z");
+    yield* fileSystem.makeDirectory(path.join(repo, ".zban", "archive"), { recursive: true });
+    yield* runGit(repo, "mv", ".zban/app-a.md", ".zban/archive/app-a.md");
+    yield* commitAll(repo, "archive", "2024-08-09T10:11:12Z");
+    yield* setFileMtime(path.join(repo, ".zban", "archive", "app-a.md"), "2035-01-01T00:00:00Z");
+
+    const result = yield* issueUpdateTimes({ root: repo, folders: [repo] });
+    expect(result).toEqual(new Map([[repo, new Map([["app-a", "2024-08-09T10:11:12.000Z"]])]]));
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+// @mara verifies REQ-ZBAN-ISSUES
+it.effect(
+  "reads update times in a subdirectory project and omits rogue or unregistered folders",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { issueUpdateTimes } = yield* ZbanProjects.ZbanProjects;
+      const base = yield* tempBase();
+      const repo = path.join(base, "repo");
+      const sub = path.join(repo, "sub");
+      const rogue = path.join(base, "rogue");
+      const plain = path.join(base, "plain");
+      yield* initRepo(repo);
+      yield* writeFile(path.join(repo, ".zban", "root-issue.md"), "root\n");
+      yield* writeFile(path.join(sub, ".zban", "sub-issue.md"), "sub\n");
+      yield* commitAll(repo, "issues", "2024-03-04T05:06:07Z");
+      yield* runGit(repo, "worktree", "add", "--quiet", "--detach", rogue);
+      yield* runGit(repo, "worktree", "lock", rogue);
+      yield* fileSystem.remove(rogue, { recursive: true });
+      yield* initRepo(rogue);
+      yield* writeFile(path.join(rogue, ".zban", "rogue-issue.md"), "rogue\n");
+      yield* commitAll(rogue, "rogue", "2024-09-10T11:12:13Z");
+      yield* fileSystem.makeDirectory(path.join(plain, ".zban"), { recursive: true });
+      yield* writeFile(path.join(plain, ".zban", "plain-issue.md"), "plain\n");
+
+      const subResult = yield* issueUpdateTimes({ root: sub, folders: [sub] });
+      expect(subResult).toEqual(
+        new Map([[sub, new Map([["sub-issue", "2024-03-04T05:06:07.000Z"]])]]),
+      );
+
+      const mixed = yield* issueUpdateTimes({ root: repo, folders: [repo, rogue, plain] });
+      expect(mixed).toEqual(
+        new Map([[repo, new Map([["root-issue", "2024-03-04T05:06:07.000Z"]])]]),
+      );
+    }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
 // @mara verifies ADR-5

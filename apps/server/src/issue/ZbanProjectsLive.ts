@@ -8,12 +8,18 @@
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { IssueTrackerError } from "@t3tools/source-control-core/server/IssueTracker";
 import {
+  dirtyIssuePathsStatusArgs,
   issueHistoryLogArgs,
+  issueUpdateTimesLogArgs,
+  mergeIssueUpdateTimes,
+  parseDirtyIssuePaths,
   parseIssueHistoryBlobs,
+  parseIssueUpdateTimes,
 } from "@t3tools/issue-tracker-zban/server/copyChoice";
 import * as ZbanProjects from "@t3tools/issue-tracker-zban/server/ZbanProjects";
 import { ZBAN_KIND } from "@t3tools/issue-tracker-zban/shared/zban";
@@ -30,6 +36,19 @@ interface WorktreeEntry {
   readonly head: string | null;
 }
 
+type ClassifiedHead =
+  | { readonly kind: "unborn" }
+  | { readonly kind: "invalid" }
+  | { readonly kind: "sha"; readonly sha: string };
+
+function classifyHead(head: string | null): ClassifiedHead {
+  if (head === null || /^0+$/.test(head)) return { kind: "unborn" };
+  return /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(head)
+    ? { kind: "sha", sha: head }
+    : { kind: "invalid" };
+}
+
+// @mara implements REQ-ZBAN-ISSUES
 // @mara implements ADR-5
 const make = Effect.gen(function* () {
   const projects = yield* ProjectStore.ProjectStoreV2;
@@ -109,6 +128,42 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const verifyFolders = Effect.fn("ZbanProjectsLive.verifyFolders")(function* (
+    root: string,
+    folders: ReadonlyArray<string>,
+  ) {
+    const state = yield* layout(root);
+    if (state === null) return null;
+    const { own, below, entries } = state;
+    const posixBelow = below === "" ? "" : below.split(path.sep).join("/");
+    const zbanPrefix = posixBelow === "" ? ".zban/" : `${posixBelow}/.zban/`;
+    const byRealFolder = new Map(entries.map((entry) => [path.join(entry.realPath, below), entry]));
+    const matched = (yield* Effect.forEach(
+      folders,
+      (folder) =>
+        fileSystem.realPath(folder).pipe(
+          Effect.map((realFolder) => {
+            const entry = byRealFolder.get(realFolder);
+            return entry === undefined ? null : { folder, entry };
+          }),
+          Effect.orElseSucceed(() => null),
+        ),
+      { concurrency: 16 },
+    )).filter(
+      (item): item is { readonly folder: string; readonly entry: WorktreeEntry } => item !== null,
+    );
+    const validEntries = new Set(
+      (yield* verifyInPlace(root, own, below, [...new Set(matched.map((item) => item.entry))])).map(
+        (entry) => entry.worktree,
+      ),
+    );
+    return {
+      own,
+      zbanPrefix,
+      verified: matched.filter((item) => validEntries.has(item.entry.worktree)),
+    };
+  });
+
   const worktrees = Effect.fn("ZbanProjectsLive.worktrees")(
     function* (
       root: string,
@@ -140,36 +195,16 @@ const make = Effect.gen(function* () {
       if (input.requests.length === 0) {
         return new Map<string, ReadonlyMap<string, ReadonlySet<string>>>();
       }
-      const state = yield* layout(input.root);
+      const state = yield* verifyFolders(
+        input.root,
+        input.requests.map((request) => request.folder),
+      );
       if (state === null) {
         return new Map<string, ReadonlyMap<string, ReadonlySet<string>>>();
       }
-      const { own, below, entries } = state;
-      const posixBelow = below === "" ? "" : below.split(path.sep).join("/");
-      const zbanPrefix = posixBelow === "" ? ".zban/" : `${posixBelow}/.zban/`;
-      const byRealFolder = new Map(
-        entries.map((entry) => [path.join(entry.realPath, below), entry]),
-      );
-
-      const matched = (yield* Effect.forEach(
-        input.requests,
-        (request) =>
-          fileSystem.realPath(request.folder).pipe(
-            Effect.map((realFolder) => {
-              const entry = byRealFolder.get(realFolder);
-              return entry === undefined
-                ? null
-                : { folder: request.folder, keys: request.keys, entry };
-            }),
-            Effect.orElseSucceed(() => null),
-          ),
-        { concurrency: 16 },
-      )).filter((item) => item !== null);
-
-      const validEntries = new Set(
-        (yield* verifyInPlace(input.root, own, below, [
-          ...new Set(matched.map((item) => item.entry)),
-        ])).map((entry) => entry.worktree),
+      const { own, zbanPrefix, verified } = state;
+      const entriesByFolder = new Map(
+        verified.map(({ folder, entry }) => [folder, entry] as const),
       );
       const result = new Map<string, ReadonlyMap<string, ReadonlySet<string>>>();
       const groups = new Map<
@@ -182,21 +217,23 @@ const make = Effect.gen(function* () {
           readonly keys: Set<string>;
         }
       >();
-      for (const item of matched) {
-        if (!validEntries.has(item.entry.worktree)) continue;
-        const { head } = item.entry;
-        if (head === null || /^0+$/.test(head)) {
-          result.set(item.folder, new Map());
+      for (const request of input.requests) {
+        const entry = entriesByFolder.get(request.folder);
+        if (entry === undefined) continue;
+        const classified = classifyHead(entry.head);
+        if (classified.kind === "unborn") {
+          result.set(request.folder, new Map());
           continue;
         }
-        if (!/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(head)) continue;
-        const keys = item.keys.map((key) => key.toLowerCase());
+        if (classified.kind === "invalid") continue;
+        const head = classified.sha;
+        const keys = request.keys.map((key) => key.toLowerCase());
         let group = groups.get(head);
         if (group === undefined) {
           group = { requests: [], keys: new Set() };
           groups.set(head, group);
         }
-        group.requests.push({ folder: item.folder, keys });
+        group.requests.push({ folder: request.folder, keys });
         for (const key of keys) group.keys.add(key);
       }
 
@@ -238,9 +275,83 @@ const make = Effect.gen(function* () {
     ),
   );
 
+  const issueUpdateTimes = Effect.fn("ZbanProjectsLive.issueUpdateTimes")(
+    function* (input: { readonly root: string; readonly folders: ReadonlyArray<string> }) {
+      if (input.folders.length === 0) return new Map<string, ReadonlyMap<string, string>>();
+      const state = yield* verifyFolders(input.root, [...new Set(input.folders)]);
+      if (state === null || state.verified.length === 0) {
+        return new Map<string, ReadonlyMap<string, string>>();
+      }
+      const { own, zbanPrefix, verified } = state;
+      const heads = new Set<string>();
+      for (const { entry } of verified) {
+        const classified = classifyHead(entry.head);
+        if (classified.kind === "sha") heads.add(classified.sha);
+      }
+      const committedByHead = new Map<string, ReadonlyMap<string, string>>();
+      yield* Effect.forEach(
+        [...heads],
+        (head) =>
+          Effect.gen(function* () {
+            const logged = yield* git
+              .execute({
+                operation: "ZbanProjectsLive.issueUpdateTimesLog",
+                cwd: own.worktree,
+                args: issueUpdateTimesLogArgs(head, zbanPrefix),
+                maxOutputBytes: 16 * 1024 * 1024,
+                appendTruncationMarker: true,
+              })
+              .pipe(Effect.orElseSucceed(() => null));
+            if (logged !== null && !logged.stdoutTruncated) {
+              committedByHead.set(head, parseIssueUpdateTimes(logged.stdout, zbanPrefix));
+            }
+          }),
+        { concurrency: 8 },
+      );
+      const result = new Map<string, ReadonlyMap<string, string>>();
+      yield* Effect.forEach(
+        verified,
+        ({ folder, entry }) =>
+          Effect.gen(function* () {
+            const committed: ReadonlyMap<string, string> =
+              entry.head !== null ? (committedByHead.get(entry.head) ?? new Map()) : new Map();
+            const status = yield* git
+              .execute({
+                operation: "ZbanProjectsLive.dirtyIssuePaths",
+                cwd: entry.worktree,
+                args: dirtyIssuePathsStatusArgs(zbanPrefix),
+                maxOutputBytes: 4 * 1024 * 1024,
+                appendTruncationMarker: true,
+              })
+              .pipe(Effect.orElseSucceed(() => null));
+            const dirty: Array<{ readonly key: string; readonly mtimeMs: number }> = [];
+            if (status !== null && !status.stdoutTruncated) {
+              yield* Effect.forEach(
+                parseDirtyIssuePaths(status.stdout, zbanPrefix),
+                ({ key, relativePath }) =>
+                  Effect.gen(function* () {
+                    const info = yield* fileSystem
+                      .stat(path.join(entry.worktree, relativePath))
+                      .pipe(Effect.orElseSucceed(() => null));
+                    if (info === null || !Option.isSome(info.mtime)) return;
+                    dirty.push({ key, mtimeMs: info.mtime.value.getTime() });
+                  }),
+                { concurrency: 16 },
+              );
+            }
+            result.set(folder, mergeIssueUpdateTimes(committed, dirty));
+          }),
+        { concurrency: 8 },
+      );
+      return result;
+    },
+    Effect.orElseSucceed((): ReadonlyMap<string, ReadonlyMap<string, string>> => new Map()),
+  );
+
   return ZbanProjects.ZbanProjects.of({
     worktrees,
     issueHistoryBlobs,
+    issueUpdateTimes,
     list: projects.listShells().pipe(
       Effect.map((shells) =>
         shells.map(({ title, workspaceRoot }) => ({ title, root: workspaceRoot })),

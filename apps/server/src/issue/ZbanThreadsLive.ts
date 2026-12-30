@@ -17,6 +17,7 @@ import { ZBAN_KIND } from "@t3tools/issue-tracker-zban/shared/zban";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import { threadPullRequestKeyOf } from "../sourceControl/threadPullRequests.ts";
 import { listLinkedIssueThreads } from "./linkedThreads.ts";
 
 const decodeWork = Schema.decodeUnknownEffect(
@@ -119,6 +120,26 @@ const make = Effect.gen(function* () {
         const link = shell.issues?.find((candidate) => threadIssueKeysEqual(candidate, key));
         if (link === undefined) return [];
         const { model, task } = work.get(shell.id) ?? { model: null, task: null };
+        const pullRequests: ReadonlyArray<ZbanThreads.LinkedThreadPullRequest> = (
+          shell.pullRequests ?? []
+        ).flatMap((pr) =>
+          pr.source === "stack-dismissed"
+            ? []
+            : [
+                {
+                  key: threadPullRequestKeyOf(pr),
+                  repository: pr.repository,
+                  number: pr.number,
+                  url: pr.url,
+                  title: pr.snapshot?.title ?? null,
+                  headBranch: pr.snapshot?.headBranch ?? null,
+                  state: pr.snapshot?.state ?? null,
+                  isDraft: pr.snapshot?.isDraft ?? false,
+                  linkedAt: pr.linkedAt,
+                  syncedAt: pr.snapshot?.syncedAt ?? null,
+                },
+              ],
+        );
         return [
           {
             id: shell.id,
@@ -127,6 +148,8 @@ const make = Effect.gen(function* () {
             linkedAt: link.linkedAt,
             run: runOf(shell),
             worktreePath: shell.worktreePath,
+            issueCount: shell.issues?.length ?? 0,
+            pullRequests,
           },
         ];
       });

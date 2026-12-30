@@ -1,8 +1,13 @@
 import { expect, it } from "@effect/vitest";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
 
-import { issueActivity } from "./issueActivity.ts";
-import type { IssueToolCall, IssueToolChanges, LinkedThread } from "./ZbanThreads.ts";
+import { issueActivity, issueLinkedPullRequests } from "./issueActivity.ts";
+import type {
+  IssueToolCall,
+  IssueToolChanges,
+  LinkedThread,
+  LinkedThreadPullRequest,
+} from "./ZbanThreads.ts";
 
 const thread = (
   id: string,
@@ -16,7 +21,29 @@ const thread = (
   run,
   linkedAt: "2026-12-01T10:00:00.000Z",
   worktreePath: null,
+  issueCount: 1,
+  pullRequests: [],
 });
+
+const pullRequest = (
+  number: number,
+  overrides: Partial<LinkedThreadPullRequest> = {},
+): LinkedThreadPullRequest => {
+  const repository = overrides.repository ?? "araketski/t3code";
+  return {
+    key: `github.com/${repository.toLowerCase()}#${number}`,
+    repository,
+    number,
+    url: `https://github.com/araketski/t3code/pull/${number}`,
+    title: `Pull request ${number}`,
+    headBranch: `fix/${number}`,
+    state: "open",
+    isDraft: false,
+    linkedAt: "2026-12-01T10:00:00.000Z",
+    syncedAt: "2026-12-01T10:00:00.000Z",
+    ...overrides,
+  };
+};
 
 const noChanges: IssueToolChanges = {
   title: null,
@@ -60,6 +87,7 @@ const call = (
 };
 
 const openIssue = {
+  key: "APP-AAAAAA",
   state: { category: "open", name: "todo" },
   closedAt: null,
   projectFolderClosed: false,
@@ -67,6 +95,7 @@ const openIssue = {
 
 const closedIssue = (closedAt: string) =>
   ({
+    key: "APP-AAAAAA",
     state: { category: "closed", name: "done" },
     closedAt,
     projectFolderClosed: true,
@@ -85,12 +114,14 @@ it("tells who works on an issue from the threads it is linked to", () => {
     thread("odd", "general", "completed"),
   ];
   const open = {
+    key: "APP-AAAAAA",
     state: { category: "open", name: "todo" },
     closedAt: null,
     projectFolderClosed: false,
   } as const;
   const closedAt = "2026-12-02T10:00:00Z";
   const closed = {
+    key: "APP-AAAAAA",
     state: { category: "closed", name: "done" },
     closedAt,
     projectFolderClosed: true,
@@ -126,7 +157,11 @@ it("tells who works on an issue from the threads it is linked to", () => {
   // The status decides, as a reopened issue's file can keep the old time.
   expect(issueActivity({ ...open, closedAt }, [], [], "/work/app").comments).toEqual([]);
 
-  const worktreeClosed = { ...closed, projectFolderClosed: false } as const;
+  const worktreeClosed = {
+    ...closed,
+    key: "APP-AAAAAA",
+    projectFolderClosed: false,
+  } as const;
   expect(names(worktreeClosed, threads)).toEqual(["Claude Opus 5.6"]);
   expect(
     issueActivity(worktreeClosed, [threads[1]!], [], "/work/app").comments.map(({ body }) => body),
@@ -534,4 +569,215 @@ it("keeps closing attribution on the original closer when a later call changes d
   expect(capped.comments.find(({ id }) => id === "closed")?.body).toBe(
     "Closed in <t3-thread://v1/first>",
   );
+});
+
+// @mara verifies REQ-ZBAN-ACTIVITY
+it("includes all pull requests from a single-issue thread with exact state and draft flag", () => {
+  const linked = {
+    ...thread("worker", "implementation", "active"),
+    issueCount: 1,
+    pullRequests: [
+      pullRequest(11, {
+        title: "Draft follow-up",
+        state: "closed",
+        isDraft: true,
+        linkedAt: "2026-12-01T10:00:00.000Z",
+      }),
+      pullRequest(12, {
+        title: "Ship linked pull requests",
+        state: "merged",
+        isDraft: false,
+        linkedAt: "2026-12-02T10:00:00.000Z",
+      }),
+    ],
+  };
+
+  expect(issueActivity(openIssue, [linked], [], "/work/app").linkedPullRequests).toEqual([
+    {
+      repository: "araketski/t3code",
+      number: 12,
+      title: "Ship linked pull requests",
+      url: "https://github.com/araketski/t3code/pull/12",
+      state: "merged",
+      isDraft: false,
+      closesIssue: false,
+    },
+    {
+      repository: "araketski/t3code",
+      number: 11,
+      title: "Draft follow-up",
+      url: "https://github.com/araketski/t3code/pull/11",
+      state: "closed",
+      isDraft: true,
+      closesIssue: false,
+    },
+  ]);
+});
+
+// @mara verifies REQ-ZBAN-ACTIVITY
+it("filters pull requests on multi-issue threads to those naming the issue key", () => {
+  const linked = {
+    ...thread("worker", "implementation", "active"),
+    issueCount: 2,
+    pullRequests: [
+      pullRequest(1, {
+        title: "Fix APP-AAAAAA crash",
+        linkedAt: "2026-12-01T10:05:00.000Z",
+      }),
+      pullRequest(2, {
+        title: "Refactor",
+        headBranch: "feature/app-aaaaaa-fix",
+        linkedAt: "2026-12-01T10:04:00.000Z",
+      }),
+      pullRequest(3, { title: "Unrelated", headBranch: "fix/other" }),
+      pullRequest(4, { title: "Collision app-aaaaaa1" }),
+      pullRequest(5, { title: "Collision xapp-aaaaaa" }),
+      pullRequest(6, { title: null, headBranch: null }),
+    ],
+  };
+
+  expect(issueLinkedPullRequests("APP-AAAAAA", [linked]).map(({ number }) => number)).toEqual([
+    1, 2,
+  ]);
+
+  const dotted = {
+    ...thread("dotted", "implementation", "active"),
+    issueCount: 2,
+    pullRequests: [
+      pullRequest(10, { title: "Fix appXv2", linkedAt: "2026-12-01T10:06:00.000Z" }),
+      pullRequest(11, { title: "Fix app.v2", linkedAt: "2026-12-01T10:05:00.000Z" }),
+    ],
+  };
+  expect(issueLinkedPullRequests("APP.V2", [dotted]).map(({ number }) => number)).toEqual([11]);
+});
+
+// @mara verifies REQ-ZBAN-ACTIVITY
+it("deduplicates pull requests across threads and keeps the fresher snapshot", () => {
+  const staleSnapshot = pullRequest(7, {
+    title: "Stale title",
+    state: "open",
+    syncedAt: "2026-12-02T10:00:00.000Z",
+    linkedAt: "2026-12-04T10:00:00.000Z",
+  });
+  const freshSnapshot = pullRequest(7, {
+    repository: "Araketski/T3Code",
+    title: "Fresh title",
+    state: "merged",
+    syncedAt: "2026-12-03T10:00:00.000Z",
+    linkedAt: "2026-12-01T10:00:00.000Z",
+  });
+  const nullSnapshot = pullRequest(8, {
+    title: null,
+    state: null,
+    syncedAt: null,
+    linkedAt: "2026-12-04T10:00:00.000Z",
+  });
+  const snapshot = pullRequest(8, {
+    title: "Known snapshot",
+    state: "closed",
+    syncedAt: "2026-12-01T10:00:00.000Z",
+    linkedAt: "2026-11-30T10:00:00.000Z",
+  });
+  const threads = [
+    {
+      ...thread("first", "implementation", "active"),
+      pullRequests: [staleSnapshot, nullSnapshot],
+    },
+    {
+      ...thread("second", "implementation", "active"),
+      pullRequests: [freshSnapshot, snapshot],
+    },
+  ];
+
+  expect(issueLinkedPullRequests("APP-AAAAAA", threads)).toEqual([
+    {
+      repository: "Araketski/T3Code",
+      number: 7,
+      title: "Fresh title",
+      url: "https://github.com/araketski/t3code/pull/7",
+      state: "merged",
+      isDraft: false,
+      closesIssue: false,
+    },
+    {
+      repository: "araketski/t3code",
+      number: 8,
+      title: "Known snapshot",
+      url: "https://github.com/araketski/t3code/pull/8",
+      state: "closed",
+      isDraft: false,
+      closesIssue: false,
+    },
+  ]);
+});
+
+// @mara verifies REQ-ZBAN-ACTIVITY
+it("defaults a pull request without a snapshot to open and its number title", () => {
+  const linked = {
+    ...thread("worker", "implementation", "active"),
+    pullRequests: [
+      pullRequest(9, {
+        title: null,
+        headBranch: null,
+        state: null,
+        isDraft: false,
+        syncedAt: null,
+      }),
+    ],
+  };
+
+  expect(issueActivity(openIssue, [linked], [], "/work/app").linkedPullRequests).toEqual([
+    {
+      repository: "araketski/t3code",
+      number: 9,
+      title: "#9",
+      url: "https://github.com/araketski/t3code/pull/9",
+      state: "open",
+      isDraft: false,
+      closesIssue: false,
+    },
+  ]);
+});
+
+// @mara verifies REQ-ZBAN-ACTIVITY
+it("orders linked pull requests by newest linkedAt and caps the list at 50", () => {
+  const linked = {
+    ...thread("worker", "implementation", "active"),
+    pullRequests: Array.from({ length: 55 }, (_, index) =>
+      pullRequest(index + 1, {
+        linkedAt: `2026-12-01T10:00:${String(index).padStart(2, "0")}.000Z`,
+      }),
+    ),
+  };
+  const result = issueLinkedPullRequests("APP-AAAAAA", [linked]);
+
+  expect(result).toHaveLength(50);
+  expect(result.map(({ number }) => number)).toEqual(
+    Array.from({ length: 50 }, (_, index) => 55 - index),
+  );
+});
+
+// @mara verifies REQ-ZBAN-ACTIVITY
+it("keeps pull requests with the same repository and number on distinct hosts separate", () => {
+  const githubPr = pullRequest(3, {
+    key: "github.com/org/repo#3",
+    repository: "org/repo",
+    url: "https://github.com/org/repo/pull/3",
+    title: "GitHub PR 3",
+    linkedAt: "2026-12-02T10:00:00.000Z",
+  });
+  const gitlabMr = pullRequest(3, {
+    key: "gitlab.com/org/repo#3",
+    repository: "org/repo",
+    url: "https://gitlab.com/org/repo/-/merge_requests/3",
+    title: "GitLab MR 3",
+    linkedAt: "2026-12-01T10:00:00.000Z",
+  });
+  const result = issueLinkedPullRequests("APP-AAAAAA", [
+    { ...thread("worker", "implementation", "active"), pullRequests: [githubPr, gitlabMr] },
+  ]);
+  expect(result.map(({ title, url }) => ({ title, url }))).toEqual([
+    { title: "GitHub PR 3", url: "https://github.com/org/repo/pull/3" },
+    { title: "GitLab MR 3", url: "https://gitlab.com/org/repo/-/merge_requests/3" },
+  ]);
 });
