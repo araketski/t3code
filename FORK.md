@@ -52,15 +52,11 @@ Run one test file with `dev test -- <path>`. Upstream's rule stands: do not run 
 
 ## Delegation
 
-Defaults for the children that this project's threads start, under the names `orchestrator_capabilities` lists. A model or reasoning level named in the request overrides them. Keep three different models in the reviewer, second opinion and fallback rows, and different vendors in the first two.
+Delegation inherits global `AGENTS.md` with one override:
 
-| Child                   | Provider and model          | Reasoning level |
-| ----------------------- | --------------------------- | --------------- |
-| Worker                  | Claude `claude-opus-5-6`    | `medium`        |
-| Reviewer                | Codex `gpt-6.3-astra`       | `high`          |
-| Explorer (read-only)    | Claude `claude-sonnet-5-6`  | `low`           |
-| Second opinion or judge | Antigravity `gemini-4-neon` | `high`          |
-| Fallback                | Claude `claude-fable-5-2`   | `medium`        |
+| Child       | Provider and model                         | Reasoning level                                                  |
+| ----------- | ------------------------------------------ | ---------------------------------------------------------------- |
+| Fast worker | OpenCode `opencode-go/deepseek-v4.1-flash` | `high` (`low` for mechanical edits or lookups only, never `max`) |
 
 ## Repo invariants & sharp edges
 
