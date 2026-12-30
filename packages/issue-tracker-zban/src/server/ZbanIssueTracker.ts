@@ -530,8 +530,9 @@ export const make = Effect.gen(function* () {
     }
     return yield* run(operation, folder, (at) => getIssues({ ...at, keys: held })).pipe(
       Effect.flatMap(({ issues, warnings }) => {
+        const returned = new Set(issues.map((issue) => issue.id.toLowerCase()));
         const warned = warningIssueKeys(warnings);
-        const fallbackKeys = inProject(held.filter((key) => warned.has(key)));
+        const fallbackKeys = inProject(held.filter((key) => warned.has(key) || !returned.has(key)));
         return readScope(fallbackKeys).pipe(Effect.map((fallback) => [...issues, ...fallback]));
       }),
       Effect.catchIf(
@@ -618,19 +619,33 @@ export const make = Effect.gen(function* () {
         overridesByFolder,
         ([folder, held]) =>
           run("listIssues", folder, query).pipe(
-            Effect.map((page) => {
-              const heldSet = new Set(held);
-              const warned = warningIssueKeys(page.warnings);
-              return {
-                succeeded: held.filter((id) => !warned.has(id)),
-                summaries: page.issues
+            Effect.flatMap((page) =>
+              Effect.gen(function* () {
+                const heldSet = new Set(held);
+                const warned = warningIssueKeys(page.warnings);
+                const summaries = page.issues
                   .filter((issue) => {
                     const id = issue.id.toLowerCase();
                     return heldSet.has(id) && !warned.has(id);
                   })
-                  .map((issue) => toSummary(input.scope, issue)),
-              };
-            }),
+                  .map((issue) => toSummary(input.scope, issue));
+                const returned = new Set(summaries.map((issue) => issue.displayKey.toLowerCase()));
+                const succeeded = yield* Effect.filter(
+                  held,
+                  (id) => {
+                    if (warned.has(id)) return Effect.succeed(false);
+                    if (returned.has(id)) return Effect.succeed(true);
+                    return Effect.zipWith(
+                      fileExists(path.join(folder, ".zban", `${id}.md`)),
+                      fileExists(path.join(folder, ".zban", "archive", `${id}.md`)),
+                      (active, archived) => active || archived,
+                    );
+                  },
+                  { concurrency: 8 },
+                );
+                return { succeeded, summaries };
+              }),
+            ),
             Effect.orElseSucceed(() => null),
           ),
         { concurrency: 4 },
