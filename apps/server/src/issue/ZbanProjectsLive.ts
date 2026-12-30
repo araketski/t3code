@@ -20,6 +20,7 @@ import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 
+// @mara implements ADR-5
 const make = Effect.gen(function* () {
   const projects = yield* ProjectStore.ProjectStoreV2;
   const git = yield* GitVcsDriver.GitVcsDriver;
@@ -62,8 +63,216 @@ const make = Effect.gen(function* () {
     Effect.orElseSucceed((): ReadonlyArray<string> => []),
   );
 
+  const issueHistoryBlobs = Effect.fn("ZbanProjectsLive.issueHistoryBlobs")(
+    function* (input: {
+      readonly root: string;
+      readonly requests: ReadonlyArray<{
+        readonly folder: string;
+        readonly keys: ReadonlyArray<string>;
+      }>;
+    }) {
+      if (input.requests.length === 0) {
+        return new Map<string, ReadonlyMap<string, ReadonlySet<string>>>();
+      }
+      const listed = yield* git.execute({
+        operation: "ZbanProjectsLive.worktreeHeads",
+        cwd: input.root,
+        args: ["worktree", "list", "--porcelain", "-z"],
+        maxOutputBytes: 16 * 1024 * 1024,
+        appendTruncationMarker: true,
+      });
+      if (listed.stdoutTruncated) {
+        return new Map<string, ReadonlyMap<string, ReadonlySet<string>>>();
+      }
+      const worktrees: Array<{ worktree: string; head: string | null }> = [];
+      for (const record of listed.stdout.split("\0\0")) {
+        const [header, ...fields] = record.split("\0");
+        if (!header?.startsWith("worktree ")) continue;
+        if (
+          fields.some(
+            (field) => field === "bare" || field === "prunable" || field.startsWith("prunable "),
+          )
+        ) {
+          continue;
+        }
+        const worktree = header.slice("worktree ".length);
+        if (!path.isAbsolute(worktree)) continue;
+        const headField = fields.find((field) => field.startsWith("HEAD "));
+        worktrees.push({
+          worktree: path.normalize(worktree),
+          head: headField === undefined ? null : headField.slice("HEAD ".length) || null,
+        });
+      }
+
+      const realRoot = yield* fileSystem.realPath(input.root);
+      const entries: Array<{ worktree: string; head: string | null; realPath: string }> = [];
+      for (const worktree of worktrees) {
+        const realPath = yield* fileSystem
+          .realPath(worktree.worktree)
+          .pipe(Effect.orElseSucceed(() => null));
+        if (realPath !== null) entries.push({ ...worktree, realPath });
+      }
+      const own = entries
+        .filter((entry) => isWithinRoot(path, realRoot, entry.realPath))
+        .sort((a, b) => b.realPath.length - a.realPath.length)[0];
+      if (own === undefined) {
+        return new Map<string, ReadonlyMap<string, ReadonlySet<string>>>();
+      }
+
+      const below = path.relative(own.realPath, realRoot);
+      const posixBelow = below === "" ? "" : below.split(path.sep).join("/");
+      const zbanPrefix = posixBelow === "" ? ".zban/" : `${posixBelow}/.zban/`;
+
+      const matched: Array<{
+        readonly folder: string;
+        readonly keys: ReadonlyArray<string>;
+        readonly worktree: (typeof entries)[number];
+      }> = [];
+      for (const request of input.requests) {
+        const realFolder = yield* fileSystem
+          .realPath(request.folder)
+          .pipe(Effect.orElseSucceed(() => null));
+        if (realFolder === null) continue;
+        const worktree = entries.find((entry) => path.join(entry.realPath, below) === realFolder);
+        if (worktree === undefined) continue;
+        matched.push({ folder: request.folder, keys: request.keys, worktree });
+      }
+
+      const foreign = new Set(
+        matched
+          .filter(({ worktree }) => worktree.worktree !== own.worktree)
+          .map(({ worktree }) => worktree.worktree),
+      );
+      const verified =
+        foreign.size === 0
+          ? new Set<string>()
+          : new Set(yield* git.listWorktreePaths(input.root, (worktree) => foreign.has(worktree)));
+      const usable: typeof matched = [];
+      for (const candidate of matched) {
+        if (
+          candidate.worktree.worktree !== own.worktree &&
+          !verified.has(candidate.worktree.worktree)
+        ) {
+          continue;
+        }
+        const realBelow = yield* fileSystem
+          .realPath(path.join(candidate.worktree.worktree, below))
+          .pipe(Effect.orElseSucceed(() => null));
+        if (realBelow !== path.join(candidate.worktree.realPath, below)) continue;
+        usable.push(candidate);
+      }
+
+      const result = new Map<string, ReadonlyMap<string, ReadonlySet<string>>>();
+      const groups = new Map<
+        string,
+        {
+          readonly requests: Array<{
+            readonly folder: string;
+            readonly keys: ReadonlyArray<string>;
+          }>;
+          readonly keys: Set<string>;
+        }
+      >();
+      for (const candidate of usable) {
+        const head = candidate.worktree.head;
+        if (head === null || /^0+$/.test(head)) {
+          result.set(candidate.folder, new Map());
+          continue;
+        }
+        const keys = candidate.keys.map((key) => key.toLowerCase());
+        let group = groups.get(head);
+        if (group === undefined) {
+          group = { requests: [], keys: new Set() };
+          groups.set(head, group);
+        }
+        group.requests.push({ folder: candidate.folder, keys });
+        for (const key of keys) group.keys.add(key);
+      }
+
+      yield* Effect.forEach(
+        [...groups],
+        ([head, group]) =>
+          Effect.gen(function* () {
+            if (group.keys.size === 0) {
+              for (const request of group.requests) result.set(request.folder, new Map());
+              return;
+            }
+            const pathspecs = [...group.keys].flatMap((key) => [
+              `${zbanPrefix}${key}.md`,
+              `${zbanPrefix}archive/${key}.md`,
+            ]);
+            const logged = yield* git
+              .execute({
+                operation: "ZbanProjectsLive.issueHistoryBlobs",
+                cwd: own.worktree,
+                args: [
+                  "--literal-pathspecs",
+                  "-c",
+                  "core.quotePath=false",
+                  "log",
+                  "--root",
+                  "-m",
+                  "--no-renames",
+                  "--raw",
+                  "-z",
+                  "--no-abbrev",
+                  "--format=",
+                  head,
+                  "--",
+                  ...pathspecs,
+                ],
+                maxOutputBytes: 16 * 1024 * 1024,
+                appendTruncationMarker: true,
+              })
+              .pipe(Effect.orElseSucceed(() => null));
+            if (logged === null || logged.stdoutTruncated) return;
+
+            const blobs = new Map<string, Set<string>>();
+            const tokens = logged.stdout.split("\0");
+            for (let index = 0; index + 1 < tokens.length; index += 2) {
+              const meta = tokens[index];
+              const filePath = tokens[index + 1];
+              if (meta === undefined || filePath === undefined || !meta.startsWith(":")) continue;
+              const parts = meta.slice(1).split(" ");
+              const oldSha = parts[2];
+              const newSha = parts[3];
+              if (!filePath.startsWith(zbanPrefix)) continue;
+              const rest = filePath.slice(zbanPrefix.length);
+              const name = rest.startsWith("archive/") ? rest.slice("archive/".length) : rest;
+              if (name.includes("/") || !name.endsWith(".md")) continue;
+              const key = name.slice(0, -3).toLowerCase();
+              let set = blobs.get(key);
+              for (const sha of [oldSha, newSha]) {
+                if (sha === undefined || sha === "" || /^0+$/.test(sha)) continue;
+                if (set === undefined) {
+                  set = new Set();
+                  blobs.set(key, set);
+                }
+                set.add(sha);
+              }
+            }
+
+            for (const request of group.requests) {
+              const requested = new Map<string, ReadonlySet<string>>();
+              for (const key of request.keys) {
+                const set = blobs.get(key);
+                if (set !== undefined && set.size > 0) requested.set(key, set);
+              }
+              result.set(request.folder, requested);
+            }
+          }),
+        { concurrency: 8 },
+      );
+      return result;
+    },
+    Effect.orElseSucceed(
+      (): ReadonlyMap<string, ReadonlyMap<string, ReadonlySet<string>>> => new Map(),
+    ),
+  );
+
   return ZbanProjects.ZbanProjects.of({
     worktrees,
+    issueHistoryBlobs,
     list: projects.listShells().pipe(
       Effect.map((shells) =>
         shells.map(({ title, workspaceRoot }) => ({ title, root: workspaceRoot })),

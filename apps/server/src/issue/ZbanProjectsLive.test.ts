@@ -28,6 +28,284 @@ const layer = Layer.mergeAll(ZbanProjectsLive.layer, ZbanProjectsLive.layerBindi
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 
+const testGitConfig = ["-c", "user.name=t", "-c", "user.email=t@example.com"] as const;
+
+const runGitRaw = (cwd: string, args: ReadonlyArray<string>, allowNonZeroExit = false) =>
+  Effect.gen(function* () {
+    const git = yield* GitVcsDriver.GitVcsDriver;
+    return yield* git.execute({
+      operation: "zban-projects-history-test",
+      cwd,
+      args: [...testGitConfig, ...args],
+      allowNonZeroExit,
+    });
+  });
+
+const runGit = (cwd: string, ...args: string[]) => runGitRaw(cwd, args);
+
+const writeFile = (file: string, contents: string) =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    yield* fileSystem.makeDirectory(path.dirname(file), { recursive: true });
+    yield* fileSystem.writeFileString(file, contents);
+  });
+
+const initRepo = (folder: string) =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    yield* fileSystem.makeDirectory(folder, { recursive: true });
+    yield* runGit(folder, "init", "--quiet", "-b", "main");
+  });
+
+const commitAll = (cwd: string, message: string) =>
+  Effect.gen(function* () {
+    yield* runGit(cwd, "add", "-A");
+    yield* runGit(cwd, "commit", "--quiet", "-m", message);
+  });
+
+const hashObject = (cwd: string, file: string) =>
+  runGit(cwd, "hash-object", file).pipe(Effect.map((result) => result.stdout.trim()));
+
+const tempBase = () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    return yield* fileSystem.realPath(
+      yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-zban-history-" }),
+    );
+  });
+
+// @mara verifies REQ-ZBAN-ISSUES
+// @mara verifies ADR-5
+it.effect("records root commits and committed worktree changes, not uncommitted ones", () =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const { issueHistoryBlobs } = yield* ZbanProjects.ZbanProjects;
+    const base = yield* tempBase();
+    const repo = path.join(base, "repo");
+    const worktree = path.join(base, "worktree");
+    yield* initRepo(repo);
+    yield* writeFile(path.join(repo, ".zban", "app-a.md"), "base\n");
+    yield* commitAll(repo, "base");
+    const baseBlob = yield* hashObject(repo, ".zban/app-a.md");
+    yield* runGit(repo, "worktree", "add", "--quiet", "-b", "feature", worktree);
+    yield* writeFile(path.join(worktree, ".zban", "app-a.md"), "committed\n");
+    const committedBlob = yield* hashObject(worktree, ".zban/app-a.md");
+    yield* commitAll(worktree, "committed change");
+    yield* writeFile(path.join(worktree, ".zban", "app-a.md"), "uncommitted\n");
+    const uncommittedBlob = yield* hashObject(worktree, ".zban/app-a.md");
+
+    const result = yield* issueHistoryBlobs({
+      root: repo,
+      requests: [
+        { folder: repo, keys: ["app-a"] },
+        { folder: worktree, keys: ["app-a"] },
+      ],
+    });
+    expect(result.get(repo)?.get("app-a")).toEqual(new Set([baseBlob]));
+    expect(result.get(worktree)?.get("app-a")).toEqual(new Set([baseBlob, committedBlob]));
+    expect(result.get(worktree)?.get("app-a")?.has(uncommittedBlob)).toBe(false);
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+// @mara verifies REQ-ZBAN-ISSUES
+// @mara verifies ADR-5
+it.effect("records both active and archived issue blobs across a move", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const { issueHistoryBlobs } = yield* ZbanProjects.ZbanProjects;
+    const base = yield* tempBase();
+    const repo = path.join(base, "repo");
+    yield* initRepo(repo);
+    yield* writeFile(path.join(repo, ".zban", "app-a.md"), "active\n");
+    yield* commitAll(repo, "active");
+    const activeBlob = yield* hashObject(repo, ".zban/app-a.md");
+    yield* fileSystem.makeDirectory(path.join(repo, ".zban", "archive"), { recursive: true });
+    yield* runGit(repo, "mv", ".zban/app-a.md", ".zban/archive/app-a.md");
+    const archiveBlob = yield* hashObject(repo, ".zban/archive/app-a.md");
+    yield* commitAll(repo, "archive");
+
+    const result = yield* issueHistoryBlobs({
+      root: repo,
+      requests: [{ folder: repo, keys: ["APP-A"] }],
+    });
+    expect(result).toEqual(
+      new Map([[repo, new Map([["app-a", new Set([activeBlob, archiveBlob])]])]]),
+    );
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+// @mara verifies REQ-ZBAN-ISSUES
+// @mara verifies ADR-5
+it.effect("keeps squash merge and intermediate worktree histories apart", () =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const { issueHistoryBlobs } = yield* ZbanProjects.ZbanProjects;
+    const base = yield* tempBase();
+    const repo = path.join(base, "repo");
+    const feature = path.join(base, "feature");
+    const old = path.join(base, "old");
+    yield* initRepo(repo);
+    yield* writeFile(path.join(repo, ".zban", "app-a.md"), "base\n");
+    yield* commitAll(repo, "base");
+    const baseBlob = yield* hashObject(repo, ".zban/app-a.md");
+    yield* runGit(repo, "worktree", "add", "--quiet", "-b", "feature", feature);
+    yield* writeFile(path.join(feature, ".zban", "app-a.md"), "intermediate\n");
+    yield* commitAll(feature, "intermediate");
+    const intermediateBlob = yield* hashObject(feature, ".zban/app-a.md");
+    yield* runGit(repo, "worktree", "add", "--quiet", "--detach", old, "feature");
+    yield* writeFile(path.join(feature, ".zban", "app-a.md"), "final\n");
+    const squashedBlob = yield* hashObject(feature, ".zban/app-a.md");
+    yield* commitAll(feature, "final");
+    yield* runGit(repo, "merge", "--squash", "feature");
+    yield* runGit(repo, "commit", "--quiet", "-m", "squash");
+
+    const result = yield* issueHistoryBlobs({
+      root: repo,
+      requests: [
+        { folder: repo, keys: ["app-a"] },
+        { folder: old, keys: ["app-a"] },
+      ],
+    });
+    const mainBlobs = result.get(repo)?.get("app-a");
+    const oldBlobs = result.get(old)?.get("app-a");
+    expect(mainBlobs).toEqual(new Set([baseBlob, squashedBlob]));
+    expect(mainBlobs?.has(intermediateBlob)).toBe(false);
+    expect(oldBlobs).toEqual(new Set([baseBlob, intermediateBlob]));
+    expect(oldBlobs?.has(squashedBlob)).toBe(false);
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+// @mara verifies REQ-ZBAN-ISSUES
+// @mara verifies ADR-5
+it.effect("records the resolved blob of a conflicted merge", () =>
+  Effect.gen(function* () {
+    const path = yield* Path.Path;
+    const { issueHistoryBlobs } = yield* ZbanProjects.ZbanProjects;
+    const base = yield* tempBase();
+    const repo = path.join(base, "repo");
+    const other = path.join(base, "other");
+    yield* initRepo(repo);
+    yield* writeFile(path.join(repo, ".zban", "app-a.md"), "base\n");
+    yield* commitAll(repo, "base");
+    const baseBlob = yield* hashObject(repo, ".zban/app-a.md");
+    yield* runGit(repo, "worktree", "add", "--quiet", "-b", "other", other);
+    yield* writeFile(path.join(other, ".zban", "app-a.md"), "other\n");
+    const otherBlob = yield* hashObject(other, ".zban/app-a.md");
+    yield* commitAll(other, "other");
+    yield* writeFile(path.join(repo, ".zban", "app-a.md"), "main\n");
+    const mainBlob = yield* hashObject(repo, ".zban/app-a.md");
+    yield* commitAll(repo, "main");
+    const merge = yield* runGitRaw(repo, ["merge", "other"], true);
+    expect(merge.exitCode).not.toBe(0);
+    yield* writeFile(path.join(repo, ".zban", "app-a.md"), "resolved\n");
+    const resolvedBlob = yield* hashObject(repo, ".zban/app-a.md");
+    yield* commitAll(repo, "merge other");
+
+    const result = yield* issueHistoryBlobs({
+      root: repo,
+      requests: [{ folder: repo, keys: ["app-a"] }],
+    });
+    expect(result.get(repo)?.get("app-a")).toEqual(
+      new Set([baseBlob, mainBlob, otherBlob, resolvedBlob]),
+    );
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+// @mara verifies REQ-ZBAN-ISSUES
+// @mara verifies ADR-5
+it.effect("keys subdirectory and symlinked projects by the caller's folder path", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const { issueHistoryBlobs } = yield* ZbanProjects.ZbanProjects;
+    const base = yield* tempBase();
+    const repo = path.join(base, "repo");
+    const app = path.join(repo, "app");
+    const link = path.join(base, "link");
+    yield* initRepo(repo);
+    yield* writeFile(path.join(repo, ".zban", "root-issue.md"), "root\n");
+    yield* writeFile(path.join(app, ".zban", "app-issue.md"), "app\n");
+    yield* commitAll(repo, "issues");
+    const rootBlob = yield* hashObject(repo, ".zban/root-issue.md");
+    const appBlob = yield* hashObject(repo, "app/.zban/app-issue.md");
+    yield* fileSystem.symlink(repo, link);
+
+    const subdir = yield* issueHistoryBlobs({
+      root: app,
+      requests: [{ folder: app, keys: ["app-issue"] }],
+    });
+    expect(subdir).toEqual(new Map([[app, new Map([["app-issue", new Set([appBlob])]])]]));
+
+    const linked = yield* issueHistoryBlobs({
+      root: link,
+      requests: [{ folder: link, keys: ["root-issue"] }],
+    });
+    expect(linked).toEqual(new Map([[link, new Map([["root-issue", new Set([rootBlob])]])]]));
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+// @mara verifies REQ-ZBAN-ISSUES
+// @mara verifies ADR-5
+it.effect("keeps verified folders with empty history and omits non-git or rogue folders", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const { issueHistoryBlobs } = yield* ZbanProjects.ZbanProjects;
+    const base = yield* tempBase();
+    const repo = path.join(base, "repo");
+    const verified = path.join(base, "verified");
+    const rogue = path.join(base, "rogue");
+    yield* initRepo(repo);
+    yield* writeFile(path.join(repo, "file"), "base\n");
+    yield* commitAll(repo, "base");
+    yield* runGit(repo, "worktree", "add", "--quiet", "--detach", verified);
+    yield* writeFile(path.join(verified, ".zban", "new-issue.md"), "untracked\n");
+    yield* runGit(repo, "worktree", "add", "--quiet", "--detach", rogue);
+    yield* runGit(repo, "worktree", "lock", rogue);
+    yield* fileSystem.remove(rogue, { recursive: true });
+    yield* initRepo(rogue);
+    yield* writeFile(path.join(rogue, ".zban", "app-a.md"), "rogue\n");
+    yield* commitAll(rogue, "rogue");
+
+    const untracked = yield* issueHistoryBlobs({
+      root: repo,
+      requests: [{ folder: verified, keys: ["new-issue"] }],
+    });
+    expect(untracked.has(verified)).toBe(true);
+    expect(untracked.get(verified)?.size).toBe(0);
+
+    const mixed = yield* issueHistoryBlobs({
+      root: repo,
+      requests: [
+        { folder: verified, keys: ["new-issue"] },
+        { folder: rogue, keys: ["app-a"] },
+      ],
+    });
+    expect(mixed.has(verified)).toBe(true);
+    expect(mixed.has(rogue)).toBe(false);
+
+    const unborn = path.join(base, "unborn");
+    yield* initRepo(unborn);
+    yield* writeFile(path.join(unborn, ".zban", "new-issue.md"), "unborn\n");
+    const unbornResult = yield* issueHistoryBlobs({
+      root: unborn,
+      requests: [{ folder: unborn, keys: ["new-issue"] }],
+    });
+    expect(unbornResult.has(unborn)).toBe(true);
+    expect(unbornResult.get(unborn)?.size).toBe(0);
+
+    const plain = path.join(base, "plain");
+    yield* fileSystem.makeDirectory(plain, { recursive: true });
+    const plainResult = yield* issueHistoryBlobs({
+      root: plain,
+      requests: [{ folder: plain, keys: ["new-issue"] }],
+    });
+    expect(plainResult.size).toBe(0);
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
 // @mara verifies ADR-5
 it.effect("reads the same folder in the project's other worktrees, and in no other checkout", () =>
   Effect.gen(function* () {
