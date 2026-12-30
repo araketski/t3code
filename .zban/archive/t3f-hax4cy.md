@@ -1,9 +1,10 @@
 ---
 title: "Show who works on a zban issue: linked threads in Activity and Assignees"
-status: in-progress
+status: done
 type: feature
 discovered_from: t3f-8b9rk2
 created_at: 2026-12-30T00:06:57Z
+closed_at: 2026-12-30T00:23:54Z
 ---
 
 The owner wants to see in the issue panel which agents and threads work on an issue, and to click through to a delegated worker's thread. zban keeps no history and names no people, so Activity and Assignees are empty today.
@@ -24,3 +25,11 @@ Left out: mentions in chat, review verdicts, the git history of the issue file, 
 - [x] A thread title in an Activity entry opens the thread
 - [x] Activity and Assignees follow the rules above, also after a run ends
 - [x] An issue still opens when the thread data cannot be read
+
+## Summary of Changes
+
+- `issueActivity.ts` in the zban package holds the rules for Activity and Assignees. `ZbanThreadsLive.ts` on the server hands it the linked threads. The only upstream edit is the wiring in `IssueTrackerRegistry.ts`.
+- The role comes from T3 Code's record of the delegated task, the state from the thread snapshot, the model from the run that used it.
+- Proven in a dev build with a demo project: the entries, the click into a worker's thread, and Assignees before and after the worker's run ended. The panel shows a change after Refresh or its 30 second cache.
+- Tried and dropped: reading the role from the stored `delegate_task` call (a call can mention another thread, and a blocking call names no child until it ends) and the state from the newest run (a held or cancelled follow-up hides the run that works).
+- Requirement REQ-ZBAN-ACTIVITY, decision ADR-5.
