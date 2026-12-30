@@ -3,13 +3,18 @@
  * zban names no people and keeps no history, so an agent stands in for the assignee, each linked
  * thread for a remark, and each recorded MCP call for the change it made.
  */
-import type { IssueActor, IssueComment, IssueState } from "@t3tools/contracts/issue";
+import type {
+  IssueActor,
+  IssueComment,
+  IssueLinkedPullRequest,
+  IssueState,
+} from "@t3tools/contracts/issue";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 
 import { isClosingStatus, summarizeIssueCall } from "./issueChanges.ts";
-import type { IssueToolCall, LinkedThread } from "./ZbanThreads.ts";
+import type { IssueToolCall, LinkedThread, LinkedThreadPullRequest } from "./ZbanThreads.ts";
 
 /** A role's words while its run is active, once it ended, and as the name of what was cut short. */
 const ROLES: ReadonlyMap<string | null, readonly [active: string, ended: string, noun: string]> =
@@ -32,6 +37,7 @@ function remark({ role, run }: LinkedThread): string {
 const agent = (name: string): IssueActor => ({ login: name, name: null, avatarUrl: null });
 
 const MAX_CALL_ENTRIES = 200;
+const MAX_LINKED_PULL_REQUESTS = 50;
 
 interface Entry {
   readonly comment: IssueComment;
@@ -39,9 +45,73 @@ interface Entry {
   readonly order: number;
 }
 
+const hasSnapshot = (pr: LinkedThreadPullRequest): boolean =>
+  pr.state !== null || pr.title !== null;
+
+const isBetterSnapshot = (
+  candidate: LinkedThreadPullRequest,
+  current: LinkedThreadPullRequest,
+): boolean => {
+  const candidateHasSnapshot = hasSnapshot(candidate);
+  if (candidateHasSnapshot !== hasSnapshot(current)) return candidateHasSnapshot;
+  if (candidateHasSnapshot) {
+    const candidateSyncedAt = Date.parse(candidate.syncedAt ?? candidate.linkedAt);
+    const currentSyncedAt = Date.parse(current.syncedAt ?? current.linkedAt);
+    if (candidateSyncedAt !== currentSyncedAt) return candidateSyncedAt > currentSyncedAt;
+  }
+  return Date.parse(candidate.linkedAt) > Date.parse(current.linkedAt);
+};
+
+// @mara implements REQ-ZBAN-ACTIVITY
+export function issueLinkedPullRequests(
+  key: string,
+  threads: ReadonlyArray<LinkedThread>,
+): ReadonlyArray<IssueLinkedPullRequest> {
+  const escaped = key
+    .trim()
+    .toLowerCase()
+    .replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const matcher =
+    escaped.length > 0 ? new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`, "i") : null;
+  const mentionsKey = (pr: LinkedThreadPullRequest): boolean =>
+    matcher !== null &&
+    ((pr.title !== null && matcher.test(pr.title)) ||
+      (pr.headBranch !== null && matcher.test(pr.headBranch)));
+
+  const deduped = new Map<string, LinkedThreadPullRequest>();
+  for (const thread of threads) {
+    const candidates =
+      thread.issueCount <= 1 ? thread.pullRequests : thread.pullRequests.filter(mentionsKey);
+    for (const pr of candidates) {
+      const id = `${pr.repository.toLowerCase()}#${pr.number}`;
+      const existing = deduped.get(id);
+      if (existing === undefined || isBetterSnapshot(pr, existing)) deduped.set(id, pr);
+    }
+  }
+
+  return [...deduped.values()]
+    .toSorted(
+      (a, b) =>
+        Date.parse(b.linkedAt) - Date.parse(a.linkedAt) ||
+        b.number - a.number ||
+        a.repository.localeCompare(b.repository),
+    )
+    .slice(0, MAX_LINKED_PULL_REQUESTS)
+    .map((pr) => ({
+      repository: pr.repository,
+      number: pr.number,
+      title: pr.title ?? `#${pr.number}`,
+      url: pr.url,
+      state: pr.state ?? "open",
+      isDraft: pr.isDraft,
+      closesIssue: false,
+    }));
+}
+
 // @mara implements REQ-ZBAN-ACTIVITY
 export function issueActivity(
   issue: {
+    readonly key: string;
     readonly state: IssueState;
     readonly closedAt: string | null;
     readonly projectFolderClosed: boolean;
@@ -52,6 +122,7 @@ export function issueActivity(
 ): {
   readonly assignees: ReadonlyArray<IssueActor>;
   readonly comments: ReadonlyArray<IssueComment>;
+  readonly linkedPullRequests: ReadonlyArray<IssueLinkedPullRequest>;
 } {
   const closed = issue.state.category === "closed";
   const closedAtMs = issue.closedAt === null ? Number.NaN : Date.parse(issue.closedAt);
@@ -177,5 +248,6 @@ export function issueActivity(
     comments: entries
       .toSorted((a, b) => a.sortAt - b.sortAt || a.order - b.order)
       .map(({ comment }) => comment),
+    linkedPullRequests: issueLinkedPullRequests(issue.key, threads),
   };
 }
