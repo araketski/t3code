@@ -38,6 +38,13 @@ import {
 } from "@t3tools/source-control-core/server/IssueTracker";
 
 import { ZBAN_KIND } from "../shared/zban.ts";
+import {
+  chooseCurrentCopy,
+  detectHashAlgorithm,
+  gitBlobHash,
+  type IssueCopyCandidate,
+  warningIssueKeys,
+} from "./copyChoice.ts";
 import { issueActivity } from "./issueActivity.ts";
 import * as ZbanProjects from "./ZbanProjects.ts";
 import * as ZbanThreads from "./ZbanThreads.ts";
@@ -82,6 +89,25 @@ const STATUSES: Record<IssueListState, ReadonlyArray<IssueStatus>> = {
 };
 
 type ZbanIssue = IssueSummary | IssueDetail;
+
+type IssueFileInspection =
+  | { readonly kind: "unreadable" }
+  | { readonly kind: "missing" }
+  | {
+      readonly kind: "file";
+      readonly bytes: Uint8Array;
+      readonly sha1: string;
+      readonly mtimeMs: number;
+    };
+
+interface InspectedCandidate extends IssueCopyCandidate {
+  readonly bytes: Uint8Array;
+}
+
+interface ChosenFolder {
+  readonly folder: string;
+  readonly inProjectFolder: boolean;
+}
 
 type ZbanCall<A> = (input: {
   readonly directory: string;
@@ -147,6 +173,8 @@ function toTrackerError(operation: string, cause: unknown): IssueTrackerError {
 /** Newest first. The key orders issues of the same second, so a page can end between them. */
 const positionOf = (issue: TrackerIssueSummary) => `${issue.createdAt} ${issue.displayKey}`;
 
+const EMPTY_HISTORY: ReadonlySet<string> = new Set();
+
 // @mara implements REQ-ZBAN-ISSUES
 // @mara implements ADR-5
 export const make = Effect.gen(function* () {
@@ -156,10 +184,10 @@ export const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const viewer = (yield* HostProcess.Username) ?? HOST;
 
-  const holdsIssues = (root: string) =>
-    fileSystem
-      .exists(path.join(root, ".zban", "config.toml"))
-      .pipe(Effect.orElseSucceed(() => false));
+  const fileExists = (file: string) =>
+    fileSystem.exists(file).pipe(Effect.orElseSucceed(() => false));
+
+  const holdsIssues = (root: string) => fileExists(path.join(root, ".zban", "config.toml"));
 
   /**
    * T3 ignores the case of a scope, so two folders that differ only by case would show each
@@ -190,10 +218,9 @@ export const make = Effect.gen(function* () {
    * The way in for a scope: a client names the scope, so it must be a T3 project's folder, and hold
    * `.zban/` itself because zban would search the folders above it.
    */
-  const read = Effect.fn("ZbanIssueTracker.read")(function* <A>(
+  const requireScope = Effect.fn("ZbanIssueTracker.requireScope")(function* (
     operation: string,
     scope: string,
-    call: ZbanCall<A>,
   ) {
     if (!(yield* folders).some(({ root }) => root === scope))
       return yield* failure(
@@ -201,50 +228,318 @@ export const make = Effect.gen(function* () {
         "failed",
         `${scope} is not a T3 project with a .zban/ folder, or another project's path differs only by case.`,
       );
-    return yield* run(operation, scope, call);
   });
 
-  /** When the folder's file of an issue last changed, or null without one. zban names it by key. */
-  const changedAt = (folder: string, key: string) =>
-    Effect.forEach([[], ["archive"]], (below) =>
-      fileSystem.stat(path.join(folder, ".zban", ...below, `${key}.md`)).pipe(
-        Effect.map(({ mtime }) => [
-          Option.match(mtime, { onNone: () => 0, onSome: (at) => at.getTime() }),
-        ]),
-        Effect.orElseSucceed((): number[] => []),
+  const statIssueFile = (file: string) =>
+    fileSystem.stat(file).pipe(
+      Effect.map(
+        (stat) =>
+          ({
+            kind: "found",
+            mtimeMs: Option.match(stat.mtime, { onNone: () => 0, onSome: (at) => at.getTime() }),
+          }) as const,
       ),
-    ).pipe(Effect.map((times) => (times.flat().length === 0 ? null : Math.max(...times.flat()))));
+      Effect.catch((error) =>
+        Effect.succeed(
+          error.reason._tag === "NotFound"
+            ? ({ kind: "missing" } as const)
+            : ({ kind: "unreadable" } as const),
+        ),
+      ),
+    );
 
-  /**
-   * The project's worktrees to read these issues from, each with its keys. A worktree serves the
-   * issues that the project's own folder lacks and of which it has the newest file. One that the
-   * folder holds but zban cannot read stays an error, not a branch's older copy.
-   */
-  const worktreesHolding = Effect.fn("ZbanIssueTracker.worktreesHolding")(function* (
+  const inspectIssueFile = Effect.fn("ZbanIssueTracker.inspectIssueFile")(function* (
+    folder: string,
+    key: string,
+  ): Effect.fn.Return<IssueFileInspection> {
+    const active = path.join(folder, ".zban", `${key}.md`);
+    const archived = path.join(folder, ".zban", "archive", `${key}.md`);
+    const [activeStat, archivedStat] = yield* Effect.all([
+      statIssueFile(active),
+      statIssueFile(archived),
+    ]);
+    if (activeStat.kind === "unreadable" || archivedStat.kind === "unreadable") {
+      return { kind: "unreadable" };
+    }
+    if (activeStat.kind === "missing" && archivedStat.kind === "missing") {
+      return { kind: "missing" };
+    }
+    if (activeStat.kind === "found" && archivedStat.kind === "found") {
+      return { kind: "unreadable" };
+    }
+    const [target, mtimeMs] =
+      activeStat.kind === "found"
+        ? ([active, activeStat.mtimeMs] as const)
+        : archivedStat.kind === "found"
+          ? ([archived, archivedStat.mtimeMs] as const)
+          : ([archived, 0] as const);
+    return yield* fileSystem.readFile(target).pipe(
+      Effect.map((bytes): IssueFileInspection => ({
+        kind: "file",
+        bytes,
+        sha1: gitBlobHash(bytes),
+        mtimeMs,
+      })),
+      // File exists on disk; keep it from being mistaken for missing and shadowed by a worktree.
+      Effect.orElseSucceed((): IssueFileInspection => ({ kind: "unreadable" })),
+    );
+  });
+
+  const resolveEligibleWorktrees = Effect.fn("ZbanIssueTracker.resolveEligibleWorktrees")(
+    function* (
+      scope: string,
+      presentKeys: ReadonlyArray<string>,
+      missingKeys: ReadonlyArray<string>,
+      linkedWorktreesByKey: ReadonlyMap<string, ReadonlyArray<string>>,
+    ) {
+      const eligible = new Map<string, Set<string>>();
+      const addEligible = (key: string, folder: string) => {
+        let set = eligible.get(key);
+        if (set === undefined) {
+          set = new Set();
+          eligible.set(key, set);
+        }
+        set.add(folder);
+      };
+
+      const realCache = new Map<string, string | null>();
+      const realPathOf = (target: string) =>
+        realCache.has(target)
+          ? Effect.succeed(realCache.get(target)!)
+          : fileSystem.realPath(target).pipe(
+              Effect.orElseSucceed(() => null),
+              Effect.tap((resolved) => Effect.sync(() => realCache.set(target, resolved))),
+            );
+
+      if (presentKeys.length > 0) {
+        const scopeReal = (yield* realPathOf(scope)) ?? scope;
+        const linkedByKey = new Map<string, Set<string>>();
+        const wantedLinked = new Set<string>();
+        const uniqueRaw = [
+          ...new Set(presentKeys.flatMap((key) => linkedWorktreesByKey.get(key) ?? [])),
+        ];
+        yield* Effect.forEach(uniqueRaw, realPathOf, { concurrency: 16 });
+        for (const key of presentKeys) {
+          const resolved = new Set<string>();
+          for (const raw of linkedWorktreesByKey.get(key) ?? []) {
+            const real = realCache.get(raw) ?? null;
+            if (real === null || real === scope || real === scopeReal) continue;
+            resolved.add(real);
+            wantedLinked.add(real);
+          }
+          if (resolved.size > 0) linkedByKey.set(key, resolved);
+        }
+        if (wantedLinked.size > 0) {
+          const rootByFolder = new Map<string, string>();
+          const verified = yield* projects.worktrees(scope, (folder, worktreeRoot) =>
+            Effect.gen(function* () {
+              const [realFolder, realRoot] = yield* Effect.all([
+                realPathOf(folder),
+                realPathOf(worktreeRoot),
+              ]);
+              const matches =
+                (realFolder !== null && wantedLinked.has(realFolder)) ||
+                (realRoot !== null && wantedLinked.has(realRoot));
+              if (!matches) return false;
+              rootByFolder.set(folder, worktreeRoot);
+              return yield* holdsIssues(folder);
+            }),
+          );
+          yield* Effect.forEach(verified, realPathOf, { concurrency: 16 });
+          for (const folder of new Set(verified)) {
+            const worktreeRoot = rootByFolder.get(folder) ?? folder;
+            const realFolder = realCache.get(folder) ?? folder;
+            const realRoot = realCache.get(worktreeRoot) ?? worktreeRoot;
+            for (const [key, paths] of linkedByKey) {
+              if (paths.has(realFolder) || paths.has(realRoot)) {
+                addEligible(key, folder);
+              }
+            }
+          }
+        }
+      }
+
+      if (missingKeys.length > 0) {
+        const verified = yield* projects.worktrees(scope, (folder) =>
+          Effect.gen(function* () {
+            if (!(yield* holdsIssues(folder))) return false;
+            for (const key of missingKeys) {
+              if (
+                (yield* fileExists(path.join(folder, ".zban", `${key}.md`))) ||
+                (yield* fileExists(path.join(folder, ".zban", "archive", `${key}.md`)))
+              ) {
+                return true;
+              }
+            }
+            return false;
+          }),
+        );
+        for (const folder of new Set(verified)) {
+          for (const key of missingKeys) addEligible(key, folder);
+        }
+      }
+
+      return eligible;
+    },
+  );
+
+  const chooseFolders = Effect.fn("ZbanIssueTracker.chooseFolders")(function* (
     scope: string,
     keys: ReadonlyArray<string>,
+    linkedWorktreesByKey: ReadonlyMap<string, ReadonlyArray<string>>,
   ) {
-    const newest = new Map<string, { readonly folder: string; readonly changed: number }>();
-    const missing = yield* Effect.filter(keys, (key) =>
-      changedAt(scope, key).pipe(Effect.map((changed) => changed === null)),
+    const wantedKeys = [...new Set(keys.map((key) => key.toLowerCase()))];
+    const chosen = new Map<string, ChosenFolder>();
+    const candidatesByKey = new Map<string, InspectedCandidate[]>();
+    const presentKeys: string[] = [];
+    const missingKeys: string[] = [];
+
+    const scopeFiles = yield* Effect.forEach(
+      wantedKeys,
+      (key) => inspectIssueFile(scope, key).pipe(Effect.map((inspection) => ({ key, inspection }))),
+      { concurrency: 8 },
     );
-    if (missing.length === 0) return new Map<string, string[]>();
-    const changes = (folder: string) =>
-      Effect.forEach(missing, (key) =>
-        changedAt(folder, key).pipe(Effect.map((changed) => ({ key, folder, changed }))),
+    for (const { key, inspection } of scopeFiles) {
+      if (inspection.kind === "unreadable") {
+        chosen.set(key, { folder: scope, inProjectFolder: true });
+      } else if (inspection.kind === "file") {
+        presentKeys.push(key);
+        candidatesByKey.set(key, [
+          {
+            folder: scope,
+            isProjectFolder: true,
+            blobHash: inspection.sha1,
+            mtimeMs: inspection.mtimeMs,
+            bytes: inspection.bytes,
+          },
+        ]);
+      } else {
+        missingKeys.push(key);
+      }
+    }
+
+    const eligible = yield* resolveEligibleWorktrees(
+      scope,
+      presentKeys,
+      missingKeys,
+      linkedWorktreesByKey,
+    );
+    const worktreePairs = [...eligible].flatMap(([key, worktreeFolders]) =>
+      [...worktreeFolders].map((folder) => ({ key, folder })),
+    );
+    const inspected = yield* Effect.forEach(
+      worktreePairs,
+      ({ key, folder }) =>
+        inspectIssueFile(folder, key).pipe(
+          Effect.map((inspection) => ({ key, folder, inspection })),
+        ),
+      { concurrency: 8 },
+    );
+    for (const { key, folder, inspection } of inspected) {
+      if (inspection.kind !== "file") continue;
+      const list = candidatesByKey.get(key) ?? [];
+      if (!list.some((existing) => existing.folder === folder)) {
+        list.push({
+          folder,
+          isProjectFolder: false,
+          blobHash: inspection.sha1,
+          mtimeMs: inspection.mtimeMs,
+          bytes: inspection.bytes,
+        });
+        candidatesByKey.set(key, list);
+      }
+    }
+
+    const differing = wantedKeys.filter((key) => {
+      if (chosen.has(key)) return false;
+      const candidates = candidatesByKey.get(key);
+      if (candidates === undefined) return false;
+      return new Set(candidates.map(({ blobHash }) => blobHash)).size > 1;
+    });
+    let histories: ReadonlyMap<string, ReadonlyMap<string, ReadonlySet<string>>> = new Map();
+    if (differing.length > 0) {
+      const requestsByFolder = new Map<string, Set<string>>();
+      for (const key of differing) {
+        for (const { folder } of candidatesByKey.get(key) ?? []) {
+          let folderKeys = requestsByFolder.get(folder);
+          if (folderKeys === undefined) {
+            folderKeys = new Set();
+            requestsByFolder.set(folder, folderKeys);
+          }
+          folderKeys.add(key);
+        }
+      }
+      histories = yield* projects.issueHistoryBlobs({
+        root: scope,
+        requests: [...requestsByFolder].map(([folder, folderKeys]) => ({
+          folder,
+          keys: [...folderKeys],
+        })),
+      });
+    }
+
+    const hashAlgorithm = detectHashAlgorithm(histories);
+    for (const key of wantedKeys) {
+      if (chosen.has(key)) continue;
+      const rawCandidates = candidatesByKey.get(key);
+      if (rawCandidates === undefined || rawCandidates.length === 0) continue;
+      const candidates =
+        hashAlgorithm === "sha256"
+          ? rawCandidates.map((candidate) => ({
+              ...candidate,
+              blobHash: gitBlobHash(candidate.bytes, "sha256"),
+            }))
+          : rawCandidates;
+      const historyForKey = new Map<string, ReadonlySet<string>>();
+      for (const candidate of candidates) {
+        const folderHistory = histories.get(candidate.folder);
+        if (folderHistory !== undefined) {
+          historyForKey.set(candidate.folder, folderHistory.get(key) ?? EMPTY_HISTORY);
+        }
+      }
+      const winner = chooseCurrentCopy(candidates, historyForKey);
+      if (winner !== null) {
+        chosen.set(key, {
+          folder: winner.folder,
+          inProjectFolder: rawCandidates.some((candidate) => candidate.isProjectFolder),
+        });
+      }
+    }
+    return chosen;
+  });
+
+  const readFolderSummaries = Effect.fn("ZbanIssueTracker.readFolderSummaries")(function* (
+    operation: string,
+    scope: string,
+    folder: string,
+    held: ReadonlyArray<string>,
+    chosen: ReadonlyMap<string, ChosenFolder>,
+  ) {
+    const readScope = (fallbackKeys: ReadonlyArray<string>) =>
+      fallbackKeys.length === 0
+        ? Effect.succeed<ReadonlyArray<IssueSummary>>([])
+        : run(operation, scope, (at) => getIssues({ ...at, keys: fallbackKeys })).pipe(
+            Effect.map((page) => page.issues),
+          );
+    const inProject = (subset: ReadonlyArray<string>) =>
+      subset.filter((key) => chosen.get(key)?.inProjectFolder === true);
+    if (folder === scope) {
+      return yield* run(operation, scope, (at) => getIssues({ ...at, keys: held })).pipe(
+        Effect.map((page) => page.issues),
       );
-    const folders = yield* projects.worktrees(scope, (folder) =>
-      Effect.zipWith(
-        holdsIssues(folder),
-        changes(folder),
-        (holds, found) => holds && found.some(({ changed }) => changed !== null),
+    }
+    return yield* run(operation, folder, (at) => getIssues({ ...at, keys: held })).pipe(
+      Effect.flatMap(({ issues, warnings }) => {
+        const returned = new Set(issues.map((issue) => issue.id.toLowerCase()));
+        const warned = warningIssueKeys(warnings);
+        const fallbackKeys = inProject(held.filter((key) => warned.has(key) || !returned.has(key)));
+        return readScope(fallbackKeys).pipe(Effect.map((fallback) => [...issues, ...fallback]));
+      }),
+      Effect.catchIf(
+        ({ reason }) => reason !== "missing-tool",
+        () => readScope(inProject(held)),
       ),
     );
-    for (const { key, folder, changed } of (yield* Effect.forEach(folders, changes)).flat()) {
-      if (changed !== null && changed > (newest.get(key)?.changed ?? -1))
-        newest.set(key, { folder, changed });
-    }
-    return Map.groupBy(newest.keys(), (key) => newest.get(key)!.folder);
   });
 
   const summariesOf = Effect.fn("ZbanIssueTracker.summariesOf")(function* (
@@ -252,19 +547,23 @@ export const make = Effect.gen(function* () {
     scope: string,
     named: ReadonlyArray<string>,
   ) {
-    const keys = [...new Set(named)];
-    const lookUp =
-      (wanted: ReadonlyArray<string>): ZbanCall<ReadonlyArray<IssueSummary>> =>
-      (at) =>
-        getIssues({ ...at, keys: wanted }).then(({ issues }) => issues);
-    const own = yield* read(operation, scope, lookUp(keys));
-    const missing = keys.filter((key) => !own.some(({ id }) => id === key));
-    const elsewhere = yield* Effect.forEach(
-      yield* worktreesHolding(scope, missing),
-      ([folder, held]) => run(operation, folder, lookUp(held)),
+    yield* requireScope(operation, scope);
+    const keys = [...new Set(named.map((key) => key.toLowerCase()).filter(isIssueKey))];
+    if (keys.length === 0) return [];
+    const linked = yield* threads.linkedWorktrees({ scope, keys });
+    const chosen = yield* chooseFolders(scope, keys, linked);
+    const groups = new Map<string, string[]>();
+    for (const [key, choice] of chosen) {
+      const held = groups.get(choice.folder);
+      if (held === undefined) groups.set(choice.folder, [key]);
+      else held.push(key);
+    }
+    const found = yield* Effect.forEach(
+      groups,
+      ([folder, held]) => readFolderSummaries(operation, scope, folder, held, chosen),
       { concurrency: 4 },
     );
-    return [...own, ...elsewhere.flat()].map((issue) => toSummary(scope, issue));
+    return found.flat().map((issue) => toSummary(scope, issue));
   });
 
   const api: StandaloneIssueTrackerApi = {
@@ -291,6 +590,7 @@ export const make = Effect.gen(function* () {
     listIssues: Effect.fn("ZbanIssueTracker.listIssues")(function* (input) {
       if (input.involvement !== "all" || input.assignee !== undefined)
         return { items: [], nextCursor: null };
+      yield* requireScope("listIssues", input.scope);
       const wanted = input.labels ?? [];
       const labelled = (issue: TrackerIssueSummary) =>
         wanted.every((name) => issue.labels.some((label) => label.name === name));
@@ -298,20 +598,92 @@ export const make = Effect.gen(function* () {
       const status = STATUSES[input.state];
       const search = input.query?.trim();
       const key = search?.toLowerCase();
-      const matching = yield* read("listIssues", input.scope, (at) =>
-        listIssues({ ...at, status, search: search || undefined }),
+      const query: ZbanCall<Awaited<ReturnType<typeof listIssues>>> = (at) =>
+        listIssues({ ...at, status, search: search || undefined });
+
+      const matching = yield* run("listIssues", input.scope, query);
+      const linkedMap = yield* threads.linkedWorktrees({ scope: input.scope });
+      const linkedKeys = [...linkedMap.keys()].filter(isIssueKey);
+      const chosenLinked: ReadonlyMap<string, ChosenFolder> =
+        linkedKeys.length === 0
+          ? new Map()
+          : yield* chooseFolders(input.scope, linkedKeys, linkedMap);
+      const overridesByFolder = new Map<string, string[]>();
+      for (const [linkedKey, choice] of chosenLinked) {
+        if (choice.folder === input.scope) continue;
+        const held = overridesByFolder.get(choice.folder);
+        if (held === undefined) overridesByFolder.set(choice.folder, [linkedKey]);
+        else held.push(linkedKey);
+      }
+      const overlays = yield* Effect.forEach(
+        overridesByFolder,
+        ([folder, held]) =>
+          run("listIssues", folder, query).pipe(
+            Effect.flatMap((page) =>
+              Effect.gen(function* () {
+                const heldSet = new Set(held);
+                const warned = warningIssueKeys(page.warnings);
+                const summaries = page.issues
+                  .filter((issue) => {
+                    const id = issue.id.toLowerCase();
+                    return heldSet.has(id) && !warned.has(id);
+                  })
+                  .map((issue) => toSummary(input.scope, issue));
+                const returned = new Set(summaries.map((issue) => issue.displayKey.toLowerCase()));
+                const succeeded = yield* Effect.filter(
+                  held,
+                  (id) => {
+                    if (warned.has(id)) return Effect.succeed(false);
+                    if (returned.has(id)) return Effect.succeed(true);
+                    return Effect.zipWith(
+                      fileExists(path.join(folder, ".zban", `${id}.md`)),
+                      fileExists(path.join(folder, ".zban", "archive", `${id}.md`)),
+                      (active, archived) => active || archived,
+                    );
+                  },
+                  { concurrency: 8 },
+                );
+                return { succeeded, summaries };
+              }),
+            ),
+            Effect.orElseSucceed(() => null),
+          ),
+        { concurrency: 4 },
       );
+      const succeededOverrides = new Set<string>();
+      for (const overlay of overlays) {
+        if (overlay === null) continue;
+        for (const heldKey of overlay.succeeded) succeededOverrides.add(heldKey);
+      }
+      const found = new Map<string, TrackerIssueSummary>();
+      for (const issue of matching.issues) {
+        if (succeededOverrides.has(issue.id.toLowerCase())) continue;
+        const summary = toSummary(input.scope, issue);
+        found.set(summary.key, summary);
+      }
+      for (const overlay of overlays) {
+        if (overlay === null) continue;
+        for (const issue of overlay.summaries) found.set(issue.key, issue);
+      }
       // zban searches titles and bodies, never keys.
-      const named =
-        key !== undefined && isIssueKey(key)
-          ? yield* summariesOf("listIssues", input.scope, [key])
-          : [];
-      const found = new Map(
-        [
-          ...matching.issues.map((issue) => toSummary(input.scope, issue)),
-          ...named.filter(({ state }) => input.state === "all" || state.category === input.state),
-        ].map((issue) => [issue.key, issue]),
-      );
+      if (key !== undefined && isIssueKey(key)) {
+        const resolved = chosenLinked.get(key);
+        const named =
+          resolved !== undefined
+            ? (yield* readFolderSummaries(
+                "listIssues",
+                input.scope,
+                resolved.folder,
+                [key],
+                chosenLinked,
+              )).map((issue) => toSummary(input.scope, issue))
+            : yield* summariesOf("listIssues", input.scope, [key]);
+        for (const summary of named) {
+          if (input.state === "all" || summary.state.category === input.state) {
+            found.set(summary.key, summary);
+          }
+        }
+      }
       // Each call reads the whole folder anyway, so pages are cut here, after the label filter.
       const { cursor } = input;
       const rest = [...found.values()]
@@ -326,31 +698,58 @@ export const make = Effect.gen(function* () {
     }),
 
     getIssueSummaries: Effect.fn("ZbanIssueTracker.getIssueSummaries")(function* (input) {
-      const keys = input.keys.map((key) => key.toLowerCase()).filter(isIssueKey);
-      return keys.length === 0 ? [] : yield* summariesOf("getIssueSummaries", input.scope, keys);
+      return yield* summariesOf("getIssueSummaries", input.scope, input.keys);
     }),
 
     getIssue: Effect.fn("ZbanIssueTracker.getIssue")(function* (input) {
       const key = input.key.toLowerCase();
       if (!isIssueKey(key))
         return yield* failure("getIssue", "not-found", `${input.key} is not a zban key.`);
-      const show: ZbanCall<IssueDetail> = (at) => getIssue({ ...at, key });
-      const issue = yield* read("getIssue", input.scope, show).pipe(
+      yield* requireScope("getIssue", input.scope);
+      const linked = yield* threads.linkedTo({ scope: input.scope, key });
+      const linkedPaths = [
+        ...new Set(
+          linked.flatMap(({ worktreePath }) => (worktreePath === null ? [] : [worktreePath])),
+        ),
+      ];
+      const chosen = yield* chooseFolders(
+        input.scope,
+        [key],
+        new Map<string, ReadonlyArray<string>>([[key, linkedPaths]]),
+      );
+      const choice = chosen.get(key);
+      if (choice === undefined) {
+        return yield* failure(
+          "getIssue",
+          "not-found",
+          "Neither this project's .zban/ nor its worktrees have such an issue. It may exist only on a branch that is not checked out.",
+        );
+      }
+      const loaded = yield* run("getIssue", choice.folder, (at) => getIssue({ ...at, key })).pipe(
+        Effect.map((issue) => ({ issue, folder: choice.folder })),
         Effect.catchIf(
-          ({ reason }) => reason === "not-found",
-          (missing) =>
-            worktreesHolding(input.scope, [key]).pipe(
-              Effect.flatMap((held) => {
-                const [folder] = held.keys();
-                return folder === undefined ? Effect.fail(missing) : run("getIssue", folder, show);
-              }),
+          ({ reason }) =>
+            reason !== "missing-tool" && choice.folder !== input.scope && choice.inProjectFolder,
+          () =>
+            run("getIssue", input.scope, (at) => getIssue({ ...at, key })).pipe(
+              Effect.map((issue) => ({ issue, folder: input.scope })),
             ),
         ),
       );
+      const { issue } = loaded;
       const summary = toSummary(input.scope, issue);
+      const projectFolderClosed =
+        loaded.folder === input.scope
+          ? summary.state.category === "closed"
+          : !choice.inProjectFolder || summary.state.category === "open"
+            ? false
+            : yield* run("getIssue", input.scope, (at) => getIssues({ ...at, keys: [key] })).pipe(
+                Effect.map(({ issues }) => issues[0]?.state === "closed"),
+                Effect.orElseSucceed(() => false),
+              );
       return {
         ...summary,
-        ...issueActivity(summary, yield* threads.linkedTo({ scope: input.scope, key })),
+        ...issueActivity({ ...summary, projectFolderClosed }, linked),
         body: issue.body,
         viewer: null,
         viewerPermissions: READ_ONLY,
