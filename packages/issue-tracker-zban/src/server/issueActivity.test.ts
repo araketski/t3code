@@ -471,6 +471,41 @@ it("keeps closing attribution on the original closer when a later call changes d
     ["call:later-cancel", "Added Note, moved to cancelled in <t3-thread://v1/second>"],
   ]);
 
+  // A close -> reopen -> close sequence within 10s credits the post-reopen closer even without output.
+  const fastReopenClose = issueActivity(
+    closedIssue("2026-12-02T10:00:05Z"),
+    [thread("first", null, "completed"), thread("second", null, "completed")],
+    [
+      call({
+        id: "fast-close-1",
+        threadId: ThreadId.make("first"),
+        at: "2026-12-02T10:00:01.000Z",
+        changes: { status: "done" },
+        outputClosedAt: null,
+      }),
+      call({
+        id: "fast-reopen",
+        threadId: ThreadId.make("first"),
+        at: "2026-12-02T10:00:03.000Z",
+        changes: { status: "in-progress" },
+        outputClosedAt: null,
+      }),
+      call({
+        id: "fast-close-2",
+        threadId: ThreadId.make("second"),
+        at: "2026-12-02T10:00:05.200Z",
+        changes: { status: "done" },
+        outputClosedAt: "2026-12-02T10:00:05Z",
+      }),
+    ],
+    "/work/app",
+  );
+  expect(fastReopenClose.comments.map(({ id, body }) => [id, body])).toEqual([
+    ["call:fast-close-1", "Moved to done in <t3-thread://v1/first>"],
+    ["call:fast-reopen", "Moved to in-progress in <t3-thread://v1/first>"],
+    ["closed", "Closed in <t3-thread://v1/second>"],
+  ]);
+
   // Even when an older combined closing call precedes >200 later updates, total call entries stay <= 200.
   const oldCombinedClose = call({
     id: "old-close",

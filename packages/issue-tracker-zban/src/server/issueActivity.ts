@@ -64,15 +64,22 @@ export function issueActivity(
 
   let closingCall: IssueToolCall | null = null;
   if (closed && issue.closedAt !== null) {
-    // zban preserves closed_at on done -> cancelled, so the first chronological match owns closing.
+    // Disregard closures before the latest recorded reopening; then take the first match
+    // because zban preserves closed_at on done -> cancelled.
+    const lastReopenIndex = calls.findLastIndex(
+      (call) => call.changes.status !== null && !isClosingStatus(call.changes.status),
+    );
     closingCall =
-      calls.find(
-        (call) =>
-          isClosingStatus(call.changes.status) &&
-          (call.outputClosedAt !== null
-            ? Date.parse(call.outputClosedAt) === closedAtMs
-            : Number.isFinite(closedAtMs) && Math.abs(Date.parse(call.at) - closedAtMs) <= 10_000),
-      ) ?? null;
+      calls
+        .slice(lastReopenIndex + 1)
+        .find(
+          (call) =>
+            isClosingStatus(call.changes.status) &&
+            (call.outputClosedAt !== null
+              ? Date.parse(call.outputClosedAt) === closedAtMs
+              : Number.isFinite(closedAtMs) &&
+                Math.abs(Date.parse(call.at) - closedAtMs) <= 10_000),
+        ) ?? null;
   }
 
   const recentCalls = calls.slice(-MAX_CALL_ENTRIES);
