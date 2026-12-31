@@ -1,3 +1,4 @@
+export const FOOTER_MARKER = "<!-- zban-footer -->";
 export const FOOTER_RULE = "\n\n---\n\n";
 
 const LINKS_HEADING = "## Links\n\n";
@@ -56,8 +57,11 @@ function parseChildrenHeading(
  * wrote elsewhere in the issue body is never counted.
  */
 export function readFooterProgress(body: string): FooterProgress {
-  const ruleIndex = body.lastIndexOf(FOOTER_RULE);
-  const footer = ruleIndex === -1 ? body : body.slice(ruleIndex + FOOTER_RULE.length);
+  const markerIndex = body.lastIndexOf(FOOTER_MARKER);
+  if (markerIndex === -1) return { tasks: null, children: null };
+  let footer = body.slice(markerIndex + FOOTER_MARKER.length);
+  if (footer.startsWith(FOOTER_RULE)) footer = footer.slice(FOOTER_RULE.length);
+  else if (footer.startsWith("\n\n")) footer = footer.slice(2);
   if (footer.length === 0) return { tasks: null, children: null };
 
   let tasks: FooterProgress["tasks"] = null;

@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest";
 
+import { FOOTER_MARKER } from "../shared/generatedFooter.ts";
 import {
   collectIssueRelations,
   formatIssueBody,
@@ -28,7 +29,7 @@ const linkedIssue = (
 ): LinkedIssueMeta => ({ id, title, status, state, checklist });
 
 // @mara verifies REQ-ZBAN-ISSUES
-it("returns the body unchanged without tasks or links", () => {
+it("appends the marker without tasks or links", () => {
   const body = "Plain body.\n\nWith trailing space   ";
   const output = formatIssueBody({
     scope: "/tmp/project",
@@ -36,8 +37,15 @@ it("returns the body unchanged without tasks or links", () => {
     relations: emptyRelations,
     linked: new Map(),
   });
+  expect(output).toBe(`Plain body.\n\nWith trailing space\n\n${FOOTER_MARKER}`);
 
-  expect(output).toBe(body);
+  const empty = formatIssueBody({
+    scope: "/tmp/project",
+    issue: { body: " \n", type: "task", checklist: { checked: 0, total: 0 } },
+    relations: emptyRelations,
+    linked: new Map(),
+  });
+  expect(empty).toBe(FOOTER_MARKER);
 });
 
 // @mara verifies REQ-ZBAN-ISSUES
@@ -48,7 +56,7 @@ it("appends task progress for plural and singular task counts", () => {
     relations: emptyRelations,
     linked: new Map(),
   });
-  expect(plural).toBe("Plural body\n\n---\n\n**Tasks:** 3 of 5 tasks");
+  expect(plural).toBe(`Plural body\n\n${FOOTER_MARKER}\n\n---\n\n**Tasks:** 3 of 5 tasks`);
 
   const singular = formatIssueBody({
     scope: "/tmp/project",
@@ -56,7 +64,7 @@ it("appends task progress for plural and singular task counts", () => {
     relations: emptyRelations,
     linked: new Map(),
   });
-  expect(singular).toBe("Singular body\n\n---\n\n**Tasks:** 1 of 1 task");
+  expect(singular).toBe(`Singular body\n\n${FOOTER_MARKER}\n\n---\n\n**Tasks:** 1 of 1 task`);
 });
 
 // @mara verifies REQ-ZBAN-ISSUES
@@ -72,6 +80,8 @@ it("omits the separator when the body is empty", () => {
 
   expect(output).toBe(
     [
+      FOOTER_MARKER,
+      "",
       "## Links",
       "",
       "**Parent**",
@@ -102,6 +112,8 @@ it("shows epic child progress with angle-bracket encoded links and child task co
   expect(output).toBe(
     [
       "Epic body",
+      "",
+      FOOTER_MARKER,
       "",
       "---",
       "",

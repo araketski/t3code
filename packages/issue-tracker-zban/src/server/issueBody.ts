@@ -1,6 +1,7 @@
 import { issueUrl, type IssueDetail, type IssueStatus } from "@convesoft/zban";
 
 import {
+  FOOTER_MARKER,
   FOOTER_RULE,
   formatChildrenHeading,
   formatTaskLine,
@@ -127,10 +128,13 @@ export function formatIssueBody(input: {
     footerParts.push(`## Links\n\n${groups.join("\n\n")}`);
   }
 
-  if (footerParts.length === 0) return issue.body;
-
   const footer = footerParts.join("\n\n");
-  if (issue.body.trim().length === 0) return footer;
+  if (issue.body.trim().length === 0) {
+    return footerParts.length === 0 ? FOOTER_MARKER : `${FOOTER_MARKER}\n\n${footer}`;
+  }
 
-  return `${issue.body.trimEnd()}${FOOTER_RULE}${footer}`;
+  const body = issue.body.trimEnd();
+  if (footerParts.length === 0) return `${body}\n\n${FOOTER_MARKER}`;
+
+  return `${body}\n\n${FOOTER_MARKER}${FOOTER_RULE}${footer}`;
 }

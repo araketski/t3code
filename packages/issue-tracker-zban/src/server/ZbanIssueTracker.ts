@@ -862,7 +862,7 @@ export const make = Effect.gen(function* () {
         );
         for (const { issue: item } of linkedSummaries) linked.set(item.id.toLowerCase(), item);
       }
-      // Safe while edit is false; enabling edits later must strip this generated footer first.
+      // Safe while edit is false; enabling edits later must strip this generated footer, including its <!-- zban-footer --> marker, first.
       const body = formatIssueBody({ scope: input.scope, issue, relations, linked });
       const calls = yield* threads.issueCalls({
         threadIds: linkedThreads.map(({ id }) => id),

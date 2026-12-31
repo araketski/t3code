@@ -325,6 +325,8 @@ describe("IssueDetailPanel", () => {
     (zbanDetail as { body: string }).body = [
       "An issue body.",
       "",
+      "<!-- zban-footer -->",
+      "",
       "---",
       "",
       "**Tasks:** 3 of 5 tasks",
@@ -342,6 +344,8 @@ describe("IssueDetailPanel", () => {
 
     (zbanDetail as { body: string }).body = [
       "An issue body.",
+      "",
+      "<!-- zban-footer -->",
       "",
       "---",
       "",
@@ -368,6 +372,8 @@ describe("IssueDetailPanel", () => {
     }
 
     (zbanDetail as { body: string }).body = [
+      "<!-- zban-footer -->",
+      "",
       "## Links",
       "",
       "**Children** (1 of 2 closed)",
