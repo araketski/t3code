@@ -12,6 +12,9 @@ interface Release {
 
 // GitHub accepts 65,535 characters for all inputs of a workflow run.
 const MAX_LENGTH = 60_000;
+// After a long gap, the newest nightlies are enough. This many summaries stay far below MAX_LENGTH,
+// and build-release's single page of releases always holds them.
+const MAX_NIGHTLIES = 20;
 
 // apps/desktop/src/updates/releaseNotes.ts reads this layout for the Update popover: a line with
 // the counts, bullets, the "Plus N more" heading, then one "Full changelog" block that it skips.
@@ -20,8 +23,9 @@ const DETAILS = /<details>\s*<summary>\s*Full changelog\s*<\/summary>([\s\S]*?)<
 // GitHub notifies everyone a release mentions, and upstream's contributors have no part in the fork.
 const withoutMentions = (text: string) => text.replace(/(?<![\w`/.])@(?=[a-z\d])/gi, "");
 
-const sum = (texts: ReadonlyArray<string>, pattern: RegExp) =>
-  texts.reduce((total, text) => total + Number(pattern.exec(text)?.[1] ?? 0), 0);
+const countIn = (text: string, pattern: RegExp) => Number(pattern.exec(text)?.[1] ?? 0);
+
+const sum = (counts: ReadonlyArray<number>) => counts.reduce((total, count) => total + count, 0);
 
 function composeReleaseNotes(
   version: string,
@@ -31,34 +35,47 @@ function composeReleaseNotes(
   if (nightlies.length === 0) {
     return `No upstream changes since ${previousTag}, only changes of the fork.`;
   }
-  const notes = nightlies.map(({ tag_name, body }) => {
+  const listed = nightlies.slice(0, MAX_NIGHTLIES);
+  const notes = listed.map(({ tag_name, body }) => {
     const text = withoutMentions((body ?? "").replaceAll("\r\n", "\n"));
     const details = DETAILS.exec(text);
-    return {
-      tag: tag_name,
-      summary: details ? text.slice(0, details.index) : "",
-      changes: (details?.[1] ?? text).trim(),
-    };
+    const summary = details ? text.slice(0, details.index) : "";
+    const list = (details?.[1] ?? text).trim();
+    const bullets = summary.match(/^- .+$/gm) ?? [];
+    // A few nightlies have only GitHub's own list, without counts or highlights.
+    const changes =
+      countIn(summary, /^\*\*v\S+\*\* · (\d+) changes?\b/m) ||
+      (list.match(/^\* .+ in https:\/\/\S+$/gm)?.length ?? 0);
+    const more = bullets.length > 0 ? countIn(summary, /^### Plus (\d+) more /m) : changes;
+    return { tag: tag_name, bullets, list, changes, more };
   });
-  const summaries = notes.map(({ summary }) => summary);
-  const changes = sum(summaries, /^\*\*v\S+\*\* · (\d+) changes?\b/m);
-  const more = sum(summaries, /^### Plus (\d+) more /m);
-  const bullets = summaries.flatMap((summary) => summary.match(/^- .+$/gm) ?? []);
-  const source = nightlies.length === 1 ? "upstream" : `${nightlies.length} upstream nightlies`;
+  const bullets = notes.flatMap((note) => note.bullets);
+  const changes = sum(notes.map((note) => note.changes));
+  const more = sum(notes.map((note) => note.more));
+  const source =
+    nightlies.length > listed.length
+      ? `the newest ${listed.length} upstream nightlies`
+      : listed.length === 1
+        ? "upstream"
+        : `${listed.length} upstream nightlies`;
+  const count = changes === 0 ? "Changes" : changes === 1 ? "1 change" : `${changes} changes`;
+  const fixes = "bug fixes and performance improvements.";
 
   const render = (withChanges: boolean) =>
     [
-      `**v${version}** · ${changes > 0 ? `${changes} changes` : "Changes"} from ${source}`,
+      `**v${version}** · ${count} from ${source}`,
       bullets.join("\n"),
-      more > 0 ? `### Plus ${more} more bug fixes and performance improvements.` : "",
+      bullets.length > 0
+        ? more > 0 && `### Plus ${more} more ${fixes}`
+        : changes > 1 && `**${changes} ${fixes}**`,
       "<details>\n<summary>Full changelog</summary>",
-      ...notes.flatMap(({ tag, changes: list }) => [
+      ...notes.flatMap(({ tag, list }) => [
         `## [${tag}](https://github.com/pingdotgg/t3code/releases/tag/${tag})`,
         withChanges ? list : "",
       ]),
       "</details>",
     ]
-      .filter((part) => part !== "")
+      .filter((part) => part !== "" && part !== false)
       .join("\n\n");
 
   const full = render(true);
