@@ -29,16 +29,14 @@ const STANDALONE_TRACKERS: Partial<
   zban: { providerName: "zban", Icon: ZbanIcon, HeaderExtra: ZbanIssueHeader },
 };
 
+/** A standalone tracker's own item in the issue header, such as zban's progress meter. */
+export function IssueHeaderExtra({ detail }: { readonly detail: IssueDetail }) {
+  const HeaderExtra = STANDALONE_TRACKERS[detail.tracker]?.HeaderExtra;
+  return HeaderExtra ? <HeaderExtra detail={detail} /> : null;
+}
+
 /** A git host's tracker wears the host's own icon and name; a standalone tracker wears its kind. */
-export function issueTrackerPresentation(tracker: IssueTrackerKind | string):
-  | (ReturnType<typeof getSourceControlPresentationForKind> & {
-      readonly HeaderExtra?: undefined;
-    })
-  | {
-      readonly providerName: string;
-      readonly Icon: Icon;
-      readonly HeaderExtra?: HeaderExtra;
-    } {
+export function issueTrackerPresentation(tracker: IssueTrackerKind | string) {
   if (sourceControlClients.find(tracker) !== undefined) {
     return getSourceControlPresentationForKind(tracker);
   }
