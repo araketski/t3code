@@ -14,7 +14,7 @@ Seen by the owner on 2026-12-31 on 0.1.19 build 7034, with `t3f-3rjqv6`:
 
 Find the cause before fixing it. The fix belongs in fork-owned code if it can.
 
-- [x] Find which field the tab label reads and why the issue had two tabs
+- [x] Find which field the tab label reads and why the issue had two tabs (the field is `key`; why there were two tabs was not found, see the summary, so the fix covers every key-case and host variant)
 - [x] The tab shows `t3f-3rjqv6`
 - [x] Opening the same issue from the list and from a chat link selects one tab
 
