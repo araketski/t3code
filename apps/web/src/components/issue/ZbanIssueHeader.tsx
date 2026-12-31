@@ -1,4 +1,4 @@
-import { zbanIssueProgress } from "@t3tools/client-runtime/zban-task-progress";
+import { zbanIssueProgress } from "@t3tools/client-runtime/zban-issue-progress";
 import type { IssueDetail } from "@t3tools/contracts/issue";
 import { useGT } from "gt-react";
 import type { ReactNode } from "react";
