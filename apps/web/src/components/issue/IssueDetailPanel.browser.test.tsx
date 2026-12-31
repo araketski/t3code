@@ -430,6 +430,84 @@ describe("IssueDetailPanel", () => {
     }
   });
 
+  it("draws a zban issue's links as sections and opens them and its pull requests in the panel", async () => {
+    setComments([]);
+    const zbanReference = {
+      projectId: "project-1" as never,
+      tracker: "zban" as never,
+      host: "zban",
+      scope: "/projects/app",
+      key: "zb-abc123",
+    };
+    const body = zbanDetail.body;
+    const linkedPullRequests = zbanDetail.linkedPullRequests;
+    (zbanDetail as { body: string }).body = [
+      "What the author wrote.",
+      "",
+      "<!-- zban-footer -->",
+      "",
+      "---",
+      "",
+      "## Links",
+      "",
+      "**Children** (1 of 2 closed)",
+      "- [`app-aaaaaa`](<zban:///projects/app/app-aaaaaa>) First child (Done, 2 of 2 tasks)",
+      "- [`app-bbbbbb`](<zban:///projects/app/app-bbbbbb>) Second child (In progress)",
+      "",
+      "**Blocked by**",
+      "- [`app-cccccc`](<zban:///projects/app/app-cccccc>) A blocker (To do)",
+    ].join("\n");
+    (zbanDetail as { linkedPullRequests: unknown }).linkedPullRequests = [
+      {
+        url: "https://github.com/acme/app/pull/7",
+        repository: "acme/app",
+        number: 7,
+        title: "Fix the thing",
+        state: "open",
+        isDraft: false,
+        closesIssue: false,
+      },
+    ];
+    const onSelectIssue = vi.fn();
+    const onSelectPullRequest = vi.fn();
+    try {
+      await using _screen = await render(
+        <IssueDetailPanel
+          environmentId={"env-1" as never}
+          reference={zbanReference}
+          onSelectIssue={onSelectIssue}
+          onSelectPullRequest={onSelectPullRequest}
+        />,
+      );
+      await expect.element(page.getByText("What the author wrote.")).toBeVisible();
+      await expect.element(page.getByRole("heading", { name: "Links" })).not.toBeInTheDocument();
+      await expect.element(page.getByText("Children", { exact: true })).toBeVisible();
+      await expect.element(page.getByText("Blocked by", { exact: true })).toBeVisible();
+      await expect.element(page.getByText("2 of 2 tasks")).toBeVisible();
+
+      await page.getByRole("button", { name: /A blocker/ }).click();
+      expect(onSelectIssue).toHaveBeenCalledWith(
+        expect.objectContaining({
+          tracker: "zban",
+          scope: "/projects/app",
+          key: "APP-CCCCCC",
+          url: "zban:///projects/app/app-cccccc",
+        }),
+      );
+
+      await page.getByRole("button", { name: /Fix the thing/ }).click();
+      expect(onSelectPullRequest).toHaveBeenCalledWith({
+        projectId: "project-1",
+        host: "github.com",
+        repository: "acme/app",
+        number: 7,
+      });
+    } finally {
+      (zbanDetail as { body: string }).body = body;
+      (zbanDetail as { linkedPullRequests: unknown }).linkedPullRequests = linkedPullRequests;
+    }
+  });
+
   it("offers the issue on GitHub when it fails to load", async () => {
     await using _screen = await render(
       <IssueDetailPanel

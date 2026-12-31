@@ -95,6 +95,8 @@ import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavail
 import {
   IssueGlyph,
   IssueHeaderExtra,
+  IssueSectionsExtra,
+  issueDisplayBody,
   issueTrackerPresentation,
   issueStatePresentation,
   showsIssueAuthor,
@@ -620,6 +622,30 @@ export function IssueDetailPanel({
     return true;
   };
 
+  // A git host's tracker shares its host with the change request it links; any other tracker's
+  // link names its host in the URL.
+  const linkedPullRequestSelect = (link: IssueLinkedPullRequest) => {
+    if (!onSelectPullRequest) return null;
+    if (sourceControlClients.find(reference.tracker)) {
+      return () =>
+        onSelectPullRequest({
+          projectId: reference.projectId,
+          ...host,
+          repository: link.repository,
+          number: link.number,
+        });
+    }
+    const parsed = sourceControlClients.parseChangeRequestUrl(link.url)?.link;
+    if (parsed === undefined) return null;
+    return () =>
+      onSelectPullRequest({
+        projectId: reference.projectId,
+        host: parsed.authority ?? parsed.host,
+        repository: parsed.repository,
+        number: parsed.number,
+      });
+  };
+
   const loadOlder = async () => {
     const failure = await pager.loadOlder(registry, (cursor) =>
       loadComments({ environmentId, input: { ...reference, cursor } }),
@@ -935,7 +961,9 @@ export function IssueDetailPanel({
               ) : (
                 <PullRequestMarkdown
                   text={
-                    detail.body.trim().length > 0 ? detail.body : gt`_No description provided._`
+                    issueDisplayBody(detail).trim().length > 0
+                      ? issueDisplayBody(detail)
+                      : gt`_No description provided._`
                   }
                   cwd={cwd}
                   environmentId={environmentId}
@@ -1010,6 +1038,13 @@ export function IssueDetailPanel({
           </PullRequestMetaRow>
         </div>
 
+        <IssueSectionsExtra
+          detail={detail}
+          reference={reference}
+          openKey={scrollKey ?? detail.url}
+          onSelectIssue={onSelectIssue}
+        />
+
         {detail.linkedPullRequests.length > 0 ? (
           <PullRequestSection
             key={`linked:${detail.url}`}
@@ -1023,18 +1058,7 @@ export function IssueDetailPanel({
                   link={link}
                   scope={detail.scope}
                   openLink={openLink}
-                  onSelect={
-                    // Only a git host's tracker shares its host with the change request it links.
-                    onSelectPullRequest && sourceControlClients.find(reference.tracker)
-                      ? () =>
-                          onSelectPullRequest({
-                            projectId: reference.projectId,
-                            ...(reference.host === undefined ? {} : { host: reference.host }),
-                            repository: link.repository,
-                            number: link.number,
-                          })
-                      : null
-                  }
+                  onSelect={linkedPullRequestSelect(link)}
                 />
               ))}
             </div>
