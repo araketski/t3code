@@ -94,7 +94,7 @@ export function issueLinkedPullRequests(
   };
   const namesNumber = (pr: LinkedThreadPullRequest): boolean =>
     keysByNumber.get(pr.number)?.size === 1 &&
-    new RegExp(`(?<![\\w/#])#${pr.number}(?!\\w)`).test(body);
+    new RegExp(`(?<![\\w/#&])#${pr.number}(?![\\w-])`).test(body);
   const namesPullRequest = (pr: LinkedThreadPullRequest): boolean =>
     mentionsKey(pr) || namesUrl(pr) || namesNumber(pr);
 

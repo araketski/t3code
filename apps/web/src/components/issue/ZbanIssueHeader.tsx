@@ -21,15 +21,16 @@ function ProgressMeter({
 }) {
   const fill = "bg-foreground/72";
   return (
-    <div className="flex items-center gap-1.5">
-      <span className="whitespace-nowrap text-xs tabular-nums text-muted-foreground">{label}</span>
+    <div className="flex min-w-0 items-center gap-1.5">
+      {/* In a narrow panel the label gives way first, so the state and actions stay visible. */}
+      <span className="min-w-0 truncate text-xs tabular-nums text-muted-foreground">{label}</span>
       <div
         role="meter"
         aria-label={ariaLabel}
         aria-valuemin={0}
         aria-valuemax={total}
         aria-valuenow={done}
-        className="flex h-1 w-16 gap-0.5"
+        className="flex h-1 w-16 shrink-0 gap-0.5"
       >
         {total <= MAX_SEGMENTS ? (
           Array.from({ length: total }, (_, index) => (
@@ -59,7 +60,7 @@ export function ZbanIssueHeader({ detail }: { readonly detail: IssueDetail }) {
   const showChildren = children !== null && children.total > 0;
   if (!showChildren && !showTasks) return null;
   return (
-    <div className="flex shrink-0 items-center gap-2">
+    <div className="flex min-w-0 items-center gap-2">
       {showChildren ? (
         <ProgressMeter
           label={gt`${{ closed: children.closed }} of ${{ total: children.total }} closed`}
