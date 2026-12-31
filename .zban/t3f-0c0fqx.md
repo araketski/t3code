@@ -1,6 +1,6 @@
 ---
 title: Draw a zban issue's links and task progress visually, without changing upstream's contract
-status: draft
+status: in-progress
 type: feature
 discovered_from: t3f-w6kaw5
 created_at: 2026-12-31T13:04:48Z

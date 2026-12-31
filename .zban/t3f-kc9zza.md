@@ -1,6 +1,6 @@
 ---
 title: A zban issue's tab shows its key in capitals, and one issue can open in two tabs
-status: todo
+status: in-progress
 type: bug
 discovered_from: t3f-xd5dxa
 created_at: 2026-12-31T13:04:40Z

@@ -1,6 +1,6 @@
 ---
 title: Show zban statuses as readable state names
-status: todo
+status: in-progress
 type: feature
 discovered_from: t3f-w6kaw5
 created_at: 2026-12-31T13:37:53Z

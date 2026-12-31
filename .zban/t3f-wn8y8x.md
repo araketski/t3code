@@ -1,6 +1,6 @@
 ---
 title: Open a zban key in backticks from a pull request or issue body
-status: todo
+status: in-progress
 type: bug
 discovered_from: t3f-8b9rk2
 created_at: 2026-12-31T13:37:49Z
