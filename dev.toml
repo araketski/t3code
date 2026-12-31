@@ -4,7 +4,7 @@ format = 1
 run = "vp i"
 
 [doctor]
-programs = ["vp", "git", "gh", "zban", "mara"]
+programs = ["vp", "git", "gh", "jq", "zban", "mara"]
 
 [task.build]
 run = "vp run build:desktop"
