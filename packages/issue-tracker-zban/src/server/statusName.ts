@@ -10,5 +10,5 @@ const STATUS_NAMES: Record<IssueStatus, string> = {
 
 // @mara implements REQ-ZBAN-ISSUES
 export function statusName(status: string): string {
-  return STATUS_NAMES[status as IssueStatus] ?? status;
+  return Object.hasOwn(STATUS_NAMES, status) ? STATUS_NAMES[status as IssueStatus] : status;
 }

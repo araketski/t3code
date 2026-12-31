@@ -239,7 +239,7 @@ it("escapes Markdown, HTML entities, and math delimiters in linked titles", () =
 // @mara verifies REQ-ZBAN-ISSUES
 it("names every zban status and keeps unknown status text", () => {
   const names = Object.fromEntries(
-    ["draft", "todo", "in-progress", "done", "cancelled", "custom"].map((status) => [
+    ["draft", "todo", "in-progress", "done", "cancelled", "custom", "toString"].map((status) => [
       status,
       statusName(status),
     ]),
@@ -251,5 +251,6 @@ it("names every zban status and keeps unknown status text", () => {
     done: "Done",
     cancelled: "Cancelled",
     custom: "custom",
+    toString: "toString",
   });
 });
