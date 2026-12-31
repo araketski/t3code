@@ -448,11 +448,31 @@ export interface IssueSurfaceTarget {
   url?: string;
 }
 
+const ZBAN_TRACKER = "zban";
+/** zban's own host, which an opener may spell out or leave out for the same issue. */
+const ZBAN_HOST = "zban";
+
+/**
+ * What names one issue in its tab. zban keys ignore case, and its own host is the tracker's
+ * default, so leaving the host out names the same issue. Other trackers keep their spelling.
+ */
+function issueSurfaceIdentity(target: Pick<IssueSurfaceTarget, "tracker" | "host" | "key">): {
+  readonly host: string | undefined;
+  readonly key: string;
+} {
+  if (target.tracker !== ZBAN_TRACKER) return { host: target.host, key: target.key };
+  return {
+    host: target.host?.toLowerCase() === ZBAN_HOST ? undefined : target.host,
+    key: target.key.toLowerCase(),
+  };
+}
+
 function issueSurfaceId(target: Omit<IssueSurfaceTarget, "url">): IssueSurface["id"] {
   const environment =
     target.environmentId === undefined ? "" : `${encodeURIComponent(target.environmentId)}:`;
-  const host = target.host === undefined ? "" : `${encodeURIComponent(target.host.toLowerCase())}:`;
-  return `issue:${environment}${encodeURIComponent(target.projectId)}:${target.tracker}:${host}${encodeURIComponent(target.scope.toLowerCase())}:${encodeURIComponent(target.key)}`;
+  const { host: rawHost, key } = issueSurfaceIdentity(target);
+  const host = rawHost === undefined ? "" : `${encodeURIComponent(rawHost.toLowerCase())}:`;
+  return `issue:${environment}${encodeURIComponent(target.projectId)}:${target.tracker}:${host}${encodeURIComponent(target.scope.toLowerCase())}:${encodeURIComponent(key)}`;
 }
 
 function issueSurface(target: IssueSurfaceTarget): IssueSurface {
@@ -921,12 +941,14 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                         return [];
                       }
                       const { environmentId, ...rest } = surface;
-                      return [
-                        issueSurface({
-                          ...rest,
-                          ...(typeof environmentId === "string" ? { environmentId } : {}),
-                        }),
-                      ];
+                      const migrated = issueSurface({
+                        ...rest,
+                        ...(typeof environmentId === "string" ? { environmentId } : {}),
+                      });
+                      if (migrated.id !== surface.id)
+                        renamedSurfaceIds.set(surface.id, migrated.id);
+                      savedIdOf.set(migrated, surface.id);
+                      return [migrated];
                     }
                     if (surface.kind !== "terminal") return [surface];
                     if (
