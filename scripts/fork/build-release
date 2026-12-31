@@ -10,12 +10,13 @@ usage() {
 Release the main branch of $repo: start its "Fork release" workflow and wait for it.
 The workflow builds the desktop app and the server for Linux x64 and arm64 and publishes
 them as a prerelease. The Update button of an installed fork build then offers it.
+The release notes hold upstream's notes of every nightly added since the last fork release.
 
 The version is the newest upstream nightly contained in main, or the newest
 fork release if that is higher, with its last number raised by one.
 
 Usage: scripts/fork/build-release [--dry-run]
-  --dry-run  Print the version and stop.
+  --dry-run  Print the version and the release notes and stop.
   --help     Print this text.
 
 Examples:
@@ -46,7 +47,8 @@ main=$(git rev-parse FETCH_HEAD)
 nightly='^v[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{8}\.[0-9]+$'
 
 upstream_tag=
-releases=$(gh api "repos/$upstream/releases?per_page=100" --jq '.[] | "\(.tag_name) \(.target_commitish)"')
+upstream_releases=$(gh api "repos/$upstream/releases?per_page=100")
+releases=$(jq -r '.[] | "\(.tag_name) \(.target_commitish)"' <<<"$upstream_releases")
 while read -r tag commit; do
   [[ $tag =~ $nightly ]] || continue
   # An unknown commit fails too: this clone now has every commit main contains.
@@ -67,10 +69,27 @@ version=${version%.*}
 while grep -q "^v$version\.$build " <<<"$releases"; do build=$((build + 1)); done
 version=$version.$build
 echo "version $version (upstream $upstream_tag, commit $main)"
-[[ -z $dry_run ]] || exit 0
+
+fork_releases=$(gh api "repos/$repo/releases?per_page=100" \
+  --jq '.[] | select(.draft | not) | "\(.tag_name) \(.target_commitish)"')
+read -r previous_tag previous < <(grep -E "${nightly%$} " <<<"$fork_releases" | sort -rV) ||
+  die "found no earlier release of $repo"
+git merge-base --is-ancestor "$previous" "$main" || die "main does not contain $previous_tag ($previous)"
+added=()
+while read -r tag commit; do
+  [[ $tag =~ $nightly ]] || continue
+  git merge-base --is-ancestor "$commit" "$main" 2>/dev/null || continue
+  ! git merge-base --is-ancestor "$commit" "$previous" || break
+  added+=("$tag")
+done < <(sort -rV <<<"$releases")
+notes=$(node scripts/fork/release-notes.ts "$version" "$previous_tag" "${added[@]}" <<<"$upstream_releases")
+if [[ -n $dry_run ]]; then
+  printf '\n%s\n' "$notes"
+  exit
+fi
 
 run_url=$(gh workflow run fork-release.yml --repo "$repo" --ref main -f "version=$version" \
-  -f "notes=Upstream $upstream_tag plus the fork's changes.")
+  -f "notes=$notes")
 echo "$run_url"
 run=${run_url##*/}
 [[ $run =~ ^[0-9]+$ ]] || die "gh did not return the URL of the run it started, look for it on https://github.com/$repo/actions"
