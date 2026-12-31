@@ -8,11 +8,12 @@ import type { useOpenIssueLink } from "~/lib/openIssueLink";
 import type { useProjects } from "~/state/entities";
 import { issueEnvironment } from "~/state/issues";
 import { issueTrackerEnvironment } from "~/state/issueTrackers";
+import { cn } from "~/lib/utils";
 import { useEnvironmentQuery } from "~/state/query";
 
 import { MarkdownLinkContext } from "../chat/ChatMarkdownMedia";
 import { IssueLinkPreview } from "./IssueLinkPreview";
-import { IssueStateGlyph } from "./issuePresentation";
+import { issueStatePresentation } from "./issuePresentation";
 
 interface ZbanIssueLinkProps {
   readonly environmentId: EnvironmentId;
@@ -87,6 +88,7 @@ function FoundOrNext({
     ) : (
       props.children
     );
+  const state = issueStatePresentation(issue.data.state);
   const open = (event: { preventDefault: () => void; stopPropagation: () => void }) =>
     openIssueLink(
       {
@@ -115,9 +117,12 @@ function FoundOrNext({
             if (event.key === "Enter") open(event);
           }}
         >
-          <span className="mr-1 inline-flex shrink-0 align-[-2px]">
-            <IssueStateGlyph state={issue.data.state} className="size-3.5" />
-          </span>
+          {/* The bare icon: the hover card around the link already names the state. */}
+          <state.Icon
+            role="img"
+            aria-label={state.label}
+            className={cn("mr-1 inline size-3.5 shrink-0 align-[-2px]", state.toneClassName)}
+          />
           {props.children}
         </a>
       }

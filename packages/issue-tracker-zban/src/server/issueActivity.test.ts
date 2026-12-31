@@ -711,6 +711,14 @@ it("bounds a pull request number named in the issue body", () => {
   expect(
     issueLinkedPullRequests("APP-AAAAAA", [both], "(#3).").map(({ number }) => number),
   ).toEqual([3]);
+  // A pull request's own sub-page names it; a longer number does not.
+  expect(
+    issueLinkedPullRequests(
+      "APP-AAAAAA",
+      [both],
+      "Files: https://github.com/araketski/t3code/pull/3/files",
+    ).map(({ number }) => number),
+  ).toEqual([3]);
 });
 
 // @mara verifies REQ-ZBAN-ACTIVITY

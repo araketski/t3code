@@ -626,6 +626,8 @@ describe("rightPanelStore", () => {
     const [only] = panel.surfaces;
     if (only?.kind !== "issue") throw new Error("expected one issue surface");
     expect(panel.activeSurfaceId).toBe(only.id);
+    // The panel queries the issue as the list and thread rows do, so they share one cache entry.
+    expect([only.host, only.key]).toEqual(["zban", "T3F-3RJQV6"]);
     expect(issueSurfaceTitle(only)).toBe("t3f-3rjqv6");
 
     // Another tracker keeps its exact id and label.
@@ -681,12 +683,14 @@ describe("rightPanelStore", () => {
     });
     await useRightPanelStore.persist.rehydrate();
     const panel = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
-    const id = "issue:project-a:zban:%2Fwork%2Ft3code:t3f-3rjqv6";
+    // zban's own spelling, so a tab saved from the issue list or a thread row keeps its id.
+    const id = hostedOldId;
     expect(panel.surfaces).toHaveLength(1);
     const [only] = panel.surfaces;
     if (only?.kind !== "issue") throw new Error("expected one issue surface");
     expect(only.id).toBe(id);
     expect(panel.activeSurfaceId).toBe(id);
+    expect([only.host, only.key]).toEqual(["zban", "T3F-3RJQV6"]);
     expect(issueSurfaceTitle(only)).toBe("t3f-3rjqv6");
   });
 

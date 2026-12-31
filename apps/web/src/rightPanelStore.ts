@@ -453,29 +453,25 @@ const ZBAN_TRACKER = "zban";
 const ZBAN_HOST = "zban";
 
 /**
- * What names one issue in its tab. zban keys ignore case, and its own host is the tracker's
- * default, so leaving the host out names the same issue. Other trackers keep their spelling.
+ * One spelling per zban issue: openers pass its key in either case and may leave its own host out.
+ * Storing zban's canonical key and host keeps one tab, one id and one detail query per issue.
  */
-function issueSurfaceIdentity(target: Pick<IssueSurfaceTarget, "tracker" | "host" | "key">): {
-  readonly host: string | undefined;
-  readonly key: string;
-} {
-  if (target.tracker !== ZBAN_TRACKER) return { host: target.host, key: target.key };
-  return {
-    host: target.host?.toLowerCase() === ZBAN_HOST ? undefined : target.host,
-    key: target.key.toLowerCase(),
-  };
+function canonicalIssueTarget<T extends Pick<IssueSurfaceTarget, "tracker" | "host" | "key">>(
+  target: T,
+): T {
+  if (target.tracker !== ZBAN_TRACKER) return target;
+  return { ...target, host: ZBAN_HOST, key: target.key.toUpperCase() };
 }
 
 function issueSurfaceId(target: Omit<IssueSurfaceTarget, "url">): IssueSurface["id"] {
   const environment =
     target.environmentId === undefined ? "" : `${encodeURIComponent(target.environmentId)}:`;
-  const { host: rawHost, key } = issueSurfaceIdentity(target);
-  const host = rawHost === undefined ? "" : `${encodeURIComponent(rawHost.toLowerCase())}:`;
-  return `issue:${environment}${encodeURIComponent(target.projectId)}:${target.tracker}:${host}${encodeURIComponent(target.scope.toLowerCase())}:${encodeURIComponent(key)}`;
+  const host = target.host === undefined ? "" : `${encodeURIComponent(target.host.toLowerCase())}:`;
+  return `issue:${environment}${encodeURIComponent(target.projectId)}:${target.tracker}:${host}${encodeURIComponent(target.scope.toLowerCase())}:${encodeURIComponent(target.key)}`;
 }
 
-function issueSurface(target: IssueSurfaceTarget): IssueSurface {
+function issueSurface(input: IssueSurfaceTarget): IssueSurface {
+  const target = canonicalIssueTarget(input);
   return {
     id: issueSurfaceId(target),
     kind: "issue",

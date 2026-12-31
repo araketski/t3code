@@ -773,9 +773,9 @@ describe("ChatMarkdown zban links", () => {
     const links = [...screen.container.querySelectorAll("a")];
     expect(links).toHaveLength(2);
     for (const link of links) {
-      expect(
-        link.firstElementChild?.querySelector('[role="img"][aria-label="In progress"]'),
-      ).not.toBeNull();
+      expect(link.firstElementChild?.matches('[role="img"][aria-label="In progress"]')).toBe(true);
+      // The hover card names the state, so the icon brings no tooltip of its own.
+      expect(link.querySelector("[data-slot=tooltip-trigger]")).toBeNull();
     }
     expect(links.map((link) => link.textContent)).toEqual(["t3f-0c0fqx", "Spec"]);
     const unknown = [...screen.container.querySelectorAll("code")].find(

@@ -90,7 +90,7 @@ export function issueLinkedPullRequests(
   const namesUrl = (pr: LinkedThreadPullRequest): boolean => {
     const url = pr.url.trim().toLowerCase().replace(/\/+$/, "");
     if (url.length === 0) return false;
-    return new RegExp(`${escapeRegExp(url)}/?(?![0-9a-z/])`).test(body);
+    return new RegExp(`${escapeRegExp(url)}(?![0-9a-z])`).test(body);
   };
   const namesNumber = (pr: LinkedThreadPullRequest): boolean =>
     keysByNumber.get(pr.number)?.size === 1 &&
