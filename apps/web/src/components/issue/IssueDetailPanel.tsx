@@ -51,6 +51,8 @@ import { useFormattingLocale } from "~/i18n/I18nProvider";
 
 import { issueEnvironment, refreshIssueLists } from "~/state/issues";
 import { useProjects } from "~/state/entities";
+import { usePrimaryEnvironmentId } from "~/state/environments";
+import { pullRequestLinkPanelTarget } from "~/lib/openPullRequestLink";
 import { useEnvironmentQuery } from "~/state/query";
 import { useDebouncedValue } from "~/state/queries";
 import { useOpenLink } from "~/browser/useOpenLink";
@@ -509,6 +511,7 @@ export function IssueDetailPanel({
   const update = useAtomCommand(issueEnvironment.update, { reportFailure: false });
   const setState = useAtomCommand(issueEnvironment.setState, { reportFailure: false });
   const openLink = useOpenLink(threadRef);
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
   const [editing, setEditing] = useState<{ readonly field: "title" | "body" } | null>(null);
   const [titleDraft, setTitleDraft] = useState("");
   const [saving, setSaving] = useState(false);
@@ -622,6 +625,9 @@ export function IssueDetailPanel({
     return true;
   };
 
+  // Without a way to open a linked issue here, the description keeps the tracker's own links.
+  const displayBody = onSelectIssue ? issueDisplayBody(detail) : detail.body;
+
   // A git host's tracker shares its host with the change request it links; any other tracker's
   // link names its host in the URL.
   const linkedPullRequestSelect = (link: IssueLinkedPullRequest) => {
@@ -635,15 +641,28 @@ export function IssueDetailPanel({
           number: link.number,
         });
     }
-    const parsed = sourceControlClients.parseChangeRequestUrl(link.url)?.link;
-    if (parsed === undefined) return null;
-    return () =>
-      onSelectPullRequest({
+    if (sourceControlClients.parseChangeRequestUrl(link.url) === undefined) return null;
+    return () => {
+      // Resolved at click time, as other change request links are, so the project that owns the
+      // repository opens it, and a link no project can read still reaches the browser.
+      const target = pullRequestLinkPanelTarget({
+        url: link.url,
+        environmentId,
         projectId: reference.projectId,
-        host: parsed.authority ?? parsed.host,
-        repository: parsed.repository,
-        number: parsed.number,
+        primaryEnvironmentId,
+        lendHostProject: true,
       });
+      if (target === null) {
+        void openLink(link.url).catch(console.error);
+        return;
+      }
+      onSelectPullRequest({
+        projectId: target.project.id,
+        ...(target.host === undefined ? {} : { host: target.host }),
+        repository: target.repository,
+        number: target.number,
+      });
+    };
   };
 
   const loadOlder = async () => {
@@ -961,9 +980,7 @@ export function IssueDetailPanel({
               ) : (
                 <PullRequestMarkdown
                   text={
-                    issueDisplayBody(detail).trim().length > 0
-                      ? issueDisplayBody(detail)
-                      : gt`_No description provided._`
+                    displayBody.trim().length > 0 ? displayBody : gt`_No description provided._`
                   }
                   cwd={cwd}
                   environmentId={environmentId}
@@ -1038,12 +1055,14 @@ export function IssueDetailPanel({
           </PullRequestMetaRow>
         </div>
 
-        <IssueSectionsExtra
-          detail={detail}
-          reference={reference}
-          openKey={scrollKey ?? detail.url}
-          onSelectIssue={onSelectIssue}
-        />
+        {onSelectIssue ? (
+          <IssueSectionsExtra
+            detail={detail}
+            reference={reference}
+            openKey={scrollKey ?? detail.url}
+            onSelectIssue={onSelectIssue}
+          />
+        ) : null}
 
         {detail.linkedPullRequests.length > 0 ? (
           <PullRequestSection

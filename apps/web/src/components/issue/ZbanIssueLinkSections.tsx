@@ -13,7 +13,7 @@ export interface IssueSectionsProps {
   readonly reference: IssueRef;
   /** Prefix for each section's remembered open state. */
   readonly openKey: string;
-  readonly onSelectIssue: ((reference: IssueRef & { readonly url: string }) => void) | undefined;
+  readonly onSelectIssue: (reference: IssueRef & { readonly url: string }) => void;
 }
 
 /** A zban issue's links, one section per relation, drawn like the linked pull requests. */
@@ -62,7 +62,7 @@ export function ZbanIssueLinkSections({
             </>
           );
           const url = link.url;
-          return url === null || onSelectIssue === undefined ? (
+          return url === null ? (
             <div key={link.key} className="flex w-full items-center gap-2 px-2 py-1.5">
               {body}
             </div>
