@@ -330,6 +330,7 @@
     "./checkout-branch": "./src/checkoutBranch.ts",
     "./issue-links": "./src/issueLinks.ts",
     "./zban-issue-links": "./src/zbanIssueLinks.ts",
+    "./zban-task-progress": "./src/zbanTaskProgress.ts",
     "./issue-selection": "./src/issueSelection.ts",
     "./pull-request-selection": "./src/pullRequestSelection.ts",
     "./provider-clients": "./src/providerClients.ts",

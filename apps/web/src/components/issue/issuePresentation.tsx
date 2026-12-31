@@ -1,6 +1,12 @@
-import type { IssueState, IssueSummary, IssueTrackerKind } from "@t3tools/contracts/issue";
+import type {
+  IssueDetail,
+  IssueState,
+  IssueSummary,
+  IssueTrackerKind,
+} from "@t3tools/contracts/issue";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { CircleCheckIcon, CircleDotIcon, CircleSlashIcon, TicketIcon } from "lucide-react";
+import type { ComponentType } from "react";
 
 import { cn } from "~/lib/utils";
 import { JiraIcon, LinearIcon, ZbanIcon, type Icon } from "~/components/Icons";
@@ -8,18 +14,31 @@ import { getSourceControlPresentationForKind } from "~/sourceControlPresentation
 
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { PULL_REQUEST_STATE_PRESENTATION } from "../pullRequest/pullRequestIcons";
+import { ZbanIssueHeader } from "./ZbanIssueHeader";
 
 export const IssueGlyph = { issue: CircleDotIcon } as const;
 
+type HeaderExtra = ComponentType<{ detail: IssueDetail }>;
+
 /** Name and mark per standalone tracker kind; one missing here falls back to its kind and a ticket. */
-const STANDALONE_TRACKERS: Partial<Record<string, { providerName: string; Icon: Icon }>> = {
+const STANDALONE_TRACKERS: Partial<
+  Record<string, { providerName: string; Icon: Icon; HeaderExtra?: HeaderExtra }>
+> = {
   linear: { providerName: "Linear", Icon: LinearIcon },
   jira: { providerName: "Jira", Icon: JiraIcon },
-  zban: { providerName: "zban", Icon: ZbanIcon },
+  zban: { providerName: "zban", Icon: ZbanIcon, HeaderExtra: ZbanIssueHeader },
 };
 
 /** A git host's tracker wears the host's own icon and name; a standalone tracker wears its kind. */
-export function issueTrackerPresentation(tracker: IssueTrackerKind | string) {
+export function issueTrackerPresentation(tracker: IssueTrackerKind | string):
+  | (ReturnType<typeof getSourceControlPresentationForKind> & {
+      readonly HeaderExtra?: undefined;
+    })
+  | {
+      readonly providerName: string;
+      readonly Icon: Icon;
+      readonly HeaderExtra?: HeaderExtra;
+    } {
   if (sourceControlClients.find(tracker) !== undefined) {
     return getSourceControlPresentationForKind(tracker);
   }

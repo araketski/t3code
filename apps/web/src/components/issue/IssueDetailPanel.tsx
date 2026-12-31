@@ -781,6 +781,7 @@ export function IssueDetailPanel({
               </span>
             )}
             <span className="flex-1" />
+            {tracker.HeaderExtra ? <tracker.HeaderExtra detail={detail} /> : null}
             {stateControl}
             <IssueThreadLinks
               key={`${environmentId}:${detail.url}`}
