@@ -340,6 +340,53 @@ describe("IssueDetailPanel", () => {
       await expect.element(page.getByText("3 of 5 tasks")).toBeVisible();
     }
 
+    (zbanDetail as { body: string }).body = [
+      "- [x] one",
+      "- [ ] two",
+      "- [ ] three",
+      "",
+      "---",
+      "",
+      "## Links",
+      "",
+      "**Children** (1 of 2 closed)",
+      "- [`app-aaaaaa`](<zban:///projects/app/app-aaaaaa>) Child (Done)",
+    ].join("\n");
+    {
+      await using _screen = await render(
+        <IssueDetailPanel environmentId={"env-1" as never} reference={zbanReference} />,
+      );
+      await expect.element(page.getByRole("meter")).toHaveLength(2);
+      const childMeter = page.getByRole("meter", { name: "Child issue progress" });
+      await expect.element(childMeter).toHaveAttribute("aria-valuenow", "1");
+      await expect.element(childMeter).toHaveAttribute("aria-valuemax", "2");
+      await expect.element(page.getByText("1 of 2 closed")).toBeVisible();
+      const taskMeter = page.getByRole("meter", { name: "Task progress" });
+      await expect.element(taskMeter).toHaveAttribute("aria-valuenow", "1");
+      await expect.element(taskMeter).toHaveAttribute("aria-valuemax", "3");
+      await expect.element(page.getByText("1 of 3 tasks")).toBeVisible();
+    }
+
+    (zbanDetail as { body: string }).body = [
+      "## Links",
+      "",
+      "**Children** (1 of 2 closed)",
+      "- [`app-aaaaaa`](<zban:///projects/app/app-aaaaaa>) Child (Done)",
+    ].join("\n");
+    {
+      await using _screen = await render(
+        <IssueDetailPanel environmentId={"env-1" as never} reference={zbanReference} />,
+      );
+      await expect.element(page.getByRole("meter")).toHaveLength(1);
+      await expect
+        .element(page.getByRole("meter", { name: "Child issue progress" }))
+        .toBeInTheDocument();
+      await expect.element(page.getByText("1 of 2 closed")).toBeVisible();
+      await expect
+        .element(page.getByRole("meter", { name: "Task progress" }))
+        .not.toBeInTheDocument();
+    }
+
     (zbanDetail as { body: string }).body = "No tasks here.";
     {
       await using _screen = await render(

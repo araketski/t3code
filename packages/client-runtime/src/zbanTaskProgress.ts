@@ -1,3 +1,5 @@
+import { readChildProgress } from "@t3tools/issue-tracker-zban/shared/childProgress";
+
 const CHECKBOX_LINE = /^(\s*(?:[-*+]|\d+[.)])\s+)\[([ xX])\](\s+)(.+)$/;
 const FENCE_OPEN = /^\s*(`{3,}|~{3,})/;
 
@@ -35,4 +37,11 @@ export function zbanTaskProgress(body: string): { readonly done: number; readonl
     if (match[2] !== " ") done += 1;
   }
   return { done, total };
+}
+
+/** Reads the closed-children count the server writes for an epic whose children were all found. */
+export function zbanChildProgress(
+  body: string,
+): { readonly closed: number; readonly total: number } | null {
+  return readChildProgress(body);
 }

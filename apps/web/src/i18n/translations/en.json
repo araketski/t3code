@@ -6185,6 +6185,8 @@
   "50d0eefcbc70f840": "No issues under these filters.",
   "c9cae7bac5f42342": "Load more",
   "54f59582f641cbaf": "Issues",
+  "5921671d33a4bd8b": [["closed"], " of ", ["total"], " closed"],
+  "a10bf7b3f8cfe738": "Child issue progress",
   "c6fa7b836d92cb1d": [["done"], " of ", ["total"], " tasks"],
   "d9a51425242fcd03": "Task progress",
   "5e187b57c02408b8": "Issues Assigned to Me",

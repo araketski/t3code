@@ -5777,6 +5777,8 @@
   "50d0eefcbc70f840": "这些筛选条件下没有 issue。",
   "c9cae7bac5f42342": "加载更多",
   "54f59582f641cbaf": "issue",
+  "5921671d33a4bd8b": [["closed"], " / ", ["total"], " 已关闭"],
+  "a10bf7b3f8cfe738": "子 issue 进度",
   "c6fa7b836d92cb1d": ["任务 ", ["done"], " / ", ["total"]],
   "d9a51425242fcd03": "任务进度",
   "5e187b57c02408b8": "分配给我的 issue",

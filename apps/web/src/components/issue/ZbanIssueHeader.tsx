@@ -1,26 +1,31 @@
-import { zbanTaskProgress } from "@t3tools/client-runtime/zban-task-progress";
+import { zbanChildProgress, zbanTaskProgress } from "@t3tools/client-runtime/zban-task-progress";
 import type { IssueDetail } from "@t3tools/contracts/issue";
 import { useGT } from "gt-react";
+import type { ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 
 // Above this, one slot per task is too thin to read, so the bar fills instead.
 const MAX_SEGMENTS = 12;
 
-/** A zban issue's header extra: a compact meter for the tasks in its body. */
-export function ZbanIssueHeader({ detail }: { readonly detail: IssueDetail }) {
-  const gt = useGT();
-  const { done, total } = zbanTaskProgress(detail.body);
-  if (total === 0) return null;
+function ProgressMeter({
+  label,
+  done,
+  total,
+  ariaLabel,
+}: {
+  readonly label: ReactNode;
+  readonly done: number;
+  readonly total: number;
+  readonly ariaLabel: string;
+}) {
   const fill = "bg-foreground/72";
   return (
-    <div className="flex shrink-0 items-center gap-1.5">
-      <span className="whitespace-nowrap text-xs tabular-nums text-muted-foreground">
-        {gt`${{ done }} of ${{ total }} tasks`}
-      </span>
+    <div className="flex items-center gap-1.5">
+      <span className="whitespace-nowrap text-xs tabular-nums text-muted-foreground">{label}</span>
       <div
         role="meter"
-        aria-label={gt`Task progress`}
+        aria-label={ariaLabel}
         aria-valuemin={0}
         aria-valuemax={total}
         aria-valuenow={done}
@@ -42,6 +47,41 @@ export function ZbanIssueHeader({ detail }: { readonly detail: IssueDetail }) {
           </span>
         )}
       </div>
+    </div>
+  );
+}
+
+/** A zban issue's header extra: a compact meter for its closed children and its tasks. */
+export function ZbanIssueHeader({ detail }: { readonly detail: IssueDetail }) {
+  const gt = useGT();
+  const { done, total } = zbanTaskProgress(detail.body);
+  const children = zbanChildProgress(detail.body);
+  const showChildren = children !== null && children.total > 0;
+  const showTasks = total > 0;
+  if (!showChildren && !showTasks) return null;
+  return (
+    <div className="flex shrink-0 items-center gap-2">
+      {showChildren ? (
+        <ProgressMeter
+          label={gt`${{ closed: children.closed }} of ${{ total: children.total }} closed`}
+          done={children.closed}
+          total={children.total}
+          ariaLabel={gt`Child issue progress`}
+        />
+      ) : null}
+      {showChildren && showTasks ? (
+        <span aria-hidden="true" className="text-muted-foreground">
+          ·
+        </span>
+      ) : null}
+      {showTasks ? (
+        <ProgressMeter
+          label={gt`${{ done }} of ${{ total }} tasks`}
+          done={done}
+          total={total}
+          ariaLabel={gt`Task progress`}
+        />
+      ) : null}
     </div>
   );
 }

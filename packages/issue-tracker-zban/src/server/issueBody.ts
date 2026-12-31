@@ -1,5 +1,6 @@
 import { issueUrl, type IssueDetail, type IssueStatus } from "@convesoft/zban";
 
+import { formatChildrenHeading } from "../shared/childProgress.ts";
 import { statusName } from "./statusName.ts";
 
 export interface LinkedIssueMeta {
@@ -117,7 +118,7 @@ export function formatIssueBody(input: {
     let heading = `**${label}**`;
     if (field === "children" && keys.every((key) => linked.has(key.toLowerCase()))) {
       const closed = keys.filter((key) => linked.get(key.toLowerCase())?.state === "closed").length;
-      heading = `**${label}** (${closed} of ${keys.length} closed)`;
+      heading = formatChildrenHeading(closed, keys.length);
     }
     const rows = keys.map((key) => formatRow(scope, key, linked, includeTasks));
     groups.push(`${heading}\n${rows.join("\n")}`);

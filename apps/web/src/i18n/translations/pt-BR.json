@@ -6647,6 +6647,8 @@
   "50d0eefcbc70f840": "Nenhuma issue com esses filtros.",
   "c9cae7bac5f42342": "Carregar mais",
   "54f59582f641cbaf": "Issues",
+  "5921671d33a4bd8b": [["closed"], " de ", ["total"], " fechados"],
+  "a10bf7b3f8cfe738": "Progresso das issues filhas",
   "c6fa7b836d92cb1d": [["done"], " de ", ["total"], " tarefas"],
   "d9a51425242fcd03": "Progresso das tarefas",
   "5e187b57c02408b8": "Issues atribuídas a mim",
