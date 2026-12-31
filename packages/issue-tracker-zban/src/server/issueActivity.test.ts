@@ -709,6 +709,8 @@ it("bounds a pull request number named in the issue body", () => {
     "It&#3;s an entity",
     "Follow [step 3](#3)",
     "Follow [step 3](#3.1)",
+    'Follow [step 3](#3 "Setup")',
+    "Follow [step 3]( #3 )",
   ]) {
     expect(issueLinkedPullRequests("APP-AAAAAA", [both], text)).toEqual([]);
   }

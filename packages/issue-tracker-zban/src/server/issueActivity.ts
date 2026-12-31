@@ -93,7 +93,7 @@ export function issueLinkedPullRequests(
     return new RegExp(`${escapeRegExp(url)}(?![0-9a-z])`).test(body);
   };
   // A Markdown link target such as `(#3)` is an anchor, never a pull request.
-  const prose = body.replace(/\]\([^)\s]*\)/g, "]");
+  const prose = body.replace(/\]\([^)]*\)/g, "]");
   const namesNumber = (pr: LinkedThreadPullRequest): boolean =>
     keysByNumber.get(pr.number)?.size === 1 &&
     new RegExp(`(?<![\\w/#&])#${pr.number}(?![\\w-]|\\.\\d)`).test(prose);
