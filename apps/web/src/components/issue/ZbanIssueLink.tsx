@@ -12,6 +12,7 @@ import { useEnvironmentQuery } from "~/state/query";
 
 import { MarkdownLinkContext } from "../chat/ChatMarkdownMedia";
 import { IssueLinkPreview } from "./IssueLinkPreview";
+import { IssueStateGlyph } from "./issuePresentation";
 
 interface ZbanIssueLinkProps {
   readonly environmentId: EnvironmentId;
@@ -114,6 +115,9 @@ function FoundOrNext({
             if (event.key === "Enter") open(event);
           }}
         >
+          <span className="mr-1 inline-flex shrink-0 align-[-2px]">
+            <IssueStateGlyph state={issue.data.state} className="size-3.5" />
+          </span>
           {props.children}
         </a>
       }

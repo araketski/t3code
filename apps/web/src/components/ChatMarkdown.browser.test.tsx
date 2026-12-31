@@ -92,9 +92,9 @@ vi.mock(import("../state/server"), async (original) => {
       },
     ],
   });
-  const hostConfig = (os: string, windowsDrivePaths: boolean, issues = false) =>
+  const hostConfig = (os: string, windowsDrivePaths: boolean) =>
     Atom.make({
-      environment: { platform: { os }, capabilities: { windowsDrivePaths, issues } },
+      environment: { platform: { os }, capabilities: { windowsDrivePaths } },
       availableEditors: [],
       settings: { providerInstances: {} },
       providers: [],
@@ -102,7 +102,15 @@ vi.mock(import("../state/server"), async (original) => {
   const hostConfigs: Record<string, ReturnType<typeof hostConfig>> = {
     "host-linux": hostConfig("linux", false),
     "host-windows": hostConfig("windows", true),
-    "host-issues": hostConfig("linux", false, true),
+    "zban-host": Atom.make({
+      environment: {
+        platform: { os: "linux" },
+        capabilities: { issues: true, zbanIssueSummaries: true },
+      },
+      availableEditors: [],
+      settings: { providerInstances: {} },
+      providers: [],
+    }) as never,
   };
   return {
     ...actual,
@@ -151,14 +159,72 @@ vi.mock(import("../localApi"), async (original) => {
   };
 });
 const threadWorktrees = vi.hoisted(() => new Map<string, string>());
+const zban = vi.hoisted(() => ({
+  projects: null as unknown,
+  linked: new Map<string, unknown>(),
+  version: 0,
+}));
 vi.mock(import("../state/entities"), async (original) => {
   const actual = await original();
   return {
     ...actual,
+    useProjects: (() => zban.projects ?? actual.useProjects()) as never,
     readThreadShell: ((ref: { threadId: string }) => {
       const worktreePath = threadWorktrees.get(ref.threadId);
       return worktreePath === undefined ? actual.readThreadShell(ref as never) : { worktreePath };
     }) as never,
+  };
+});
+vi.mock(import("../state/issues"), async (original) => {
+  const { Atom } = await import("effect/reactivity");
+  const AsyncResult = await import("effect/reactivity/AsyncResult");
+  const actual = await original();
+  const linkedAtoms = new Map<string, unknown>();
+  return {
+    ...actual,
+    issueEnvironment: {
+      ...actual.issueEnvironment,
+      linked: ((_environmentId: unknown, ref: { key: string }) => {
+        const cacheKey = `${zban.version}:${ref.key}`;
+        let atom = linkedAtoms.get(cacheKey);
+        if (atom === undefined) {
+          atom = Atom.make(AsyncResult.success(zban.linked.get(ref.key) ?? null));
+          linkedAtoms.set(cacheKey, atom);
+        }
+        return atom;
+      }) as never,
+    },
+  };
+});
+vi.mock(import("../state/issueTrackers"), async (original) => {
+  const { Atom } = await import("effect/reactivity");
+  const AsyncResult = await import("effect/reactivity/AsyncResult");
+  const actual = await original();
+  const connections = Atom.make(
+    AsyncResult.success({
+      trackers: [
+        {
+          tracker: "zban",
+          displayName: "zban",
+          host: "zban",
+          scopeNoun: "folder",
+          local: true,
+          credential: { label: "zban", helpUrl: null },
+          connected: true,
+          account: null,
+          detail: null,
+          scopes: [{ key: "/repo", name: "/repo" }],
+        },
+      ],
+      bindings: { "project-1": { tracker: "zban", scope: "/repo" } },
+    }),
+  );
+  return {
+    ...actual,
+    issueTrackerEnvironment: {
+      ...actual.issueTrackerEnvironment,
+      connections: (() => connections) as never,
+    },
   };
 });
 vi.mock(import("../remoteOpen"), async (original) => ({
@@ -179,20 +245,6 @@ vi.mock(import("./chat/MermaidDiagram"), async (original) => {
     },
   };
 });
-vi.mock(import("./issue/ZbanIssueLink"), () => ({
-  ZbanIssueLink: ({
-    projectId,
-    source,
-    children,
-  }: Parameters<typeof import("./issue/ZbanIssueLink").ZbanIssueLink>[0]) => (
-    <span
-      data-zban-issue-link={"key" in source ? source.key : source.url}
-      data-project-id={projectId}
-    >
-      {children}
-    </span>
-  ),
-}));
 
 const appearance = vi.hoisted(() => ({
   value: "light" as "light" | "dark",
@@ -671,6 +723,84 @@ it("keeps a relative workflow run link in the app instead of opening a new windo
   await vi.waitFor(() => {
     expect(screen.router?.state.location.pathname).toBe("/workflows");
     expect(screen.router?.state.location.search).toMatchObject({ env: "env-1", run: "run-1" });
+  });
+});
+
+describe("ChatMarkdown zban links", () => {
+  const environmentId = EnvironmentId.make("zban-host");
+  const projectId = "project-1";
+  const seedIssue = () => {
+    setup();
+    zban.version += 1;
+    zban.projects = [
+      {
+        id: projectId,
+        environmentId,
+        isScratch: false,
+        workspaceRoot: "/repo",
+        repositoryIdentity: null,
+      },
+    ];
+    zban.linked.set("T3F-0C0FQX", {
+      tracker: "zban",
+      host: "zban",
+      scope: "/repo",
+      key: "T3F-0C0FQX",
+      displayKey: "t3f-0c0fqx",
+      title: "Polish the issue panel",
+      url: "zban:///repo/t3f-0c0fqx",
+      author: null,
+      state: { category: "open", name: "In progress" },
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      closedAt: null,
+      assignees: [],
+      labels: [],
+      commentCount: 0,
+    });
+    onTestFinished(() => {
+      zban.projects = null;
+      zban.linked.clear();
+    });
+  };
+
+  it("shows a found issue's state icon and leaves an unknown key as text", async () => {
+    seedIssue();
+    await using screen = await renderText(
+      "`t3f-0c0fqx` and [Spec](zban:///repo/t3f-0c0fqx) and `t3f-zzzzzz`",
+      { environmentId, projectId: projectId as never },
+    );
+    const links = [...screen.container.querySelectorAll("a")];
+    expect(links).toHaveLength(2);
+    for (const link of links) {
+      expect(
+        link.firstElementChild?.querySelector('[role="img"][aria-label="In progress"]'),
+      ).not.toBeNull();
+    }
+    expect(links.map((link) => link.textContent)).toEqual(["t3f-0c0fqx", "Spec"]);
+    const unknown = [...screen.container.querySelectorAll("code")].find(
+      (code) => code.textContent === "t3f-zzzzzz",
+    );
+    expect(unknown).not.toBeUndefined();
+    expect(unknown?.closest("a")).toBeNull();
+  });
+
+  it("opens a key in backticks from pull request text and leaves a file path as code", async () => {
+    seedIssue();
+    await using screen = await renderText("See `t3f-0c0fqx` and `src/app.ts`.", {
+      cwd: "/home/alice/project",
+      environmentId,
+      projectId: projectId as never,
+      sourceControlContent: true,
+    });
+    const links = [...screen.container.querySelectorAll("a")];
+    expect(links.map((link) => link.textContent)).toEqual(["t3f-0c0fqx"]);
+    // A path in a pull request body names a file on the host, not the reader's disk.
+    expect(screen.container.querySelector(".chat-markdown-file-link")).toBeNull();
+    expect([...screen.container.querySelectorAll("code")].map((code) => code.textContent)).toEqual([
+      "t3f-0c0fqx",
+      "src/app.ts",
+    ]);
   });
 });
 
@@ -1888,28 +2018,6 @@ describe("ChatMarkdown Windows file links", () => {
       expect(container.innerHTML).not.toContain("d:alert");
       expect(fileHrefs(container)).toEqual([]);
     }
-  });
-});
-
-describe("ChatMarkdown source control content inline code", () => {
-  it("opens a zban key in backticks and leaves a file path as code", async () => {
-    setup();
-    await using screen = await renderText("See `t3f-0c0fqx` and `src/app.ts`.", {
-      cwd: "/home/alice/project",
-      environmentId: EnvironmentId.make("host-issues"),
-      projectId: "project-1" as never,
-      sourceControlContent: true,
-    });
-    const link = screen.container.querySelector("[data-zban-issue-link]");
-    expect(link?.getAttribute("data-zban-issue-link")).toBe("t3f-0c0fqx");
-    expect(link?.getAttribute("data-project-id")).toBe("project-1");
-    expect(link?.textContent).toBe("t3f-0c0fqx");
-    // A path in a pull request body names a file on the host, not the reader's disk.
-    expect(screen.container.querySelector(".chat-markdown-file-link")).toBeNull();
-    expect([...screen.container.querySelectorAll("code")].map((code) => code.textContent)).toEqual([
-      "t3f-0c0fqx",
-      "src/app.ts",
-    ]);
   });
 });
 
