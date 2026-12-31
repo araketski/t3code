@@ -22,7 +22,7 @@ function ProgressMeter({
   const fill = "bg-foreground/72";
   return (
     <div className="flex min-w-0 items-center gap-1.5">
-      {/* In a narrow panel the label gives way first, so the state and actions stay visible. */}
+      {/* In a narrow panel the label and then the bar give way, so the state and actions stay visible. */}
       <span className="min-w-0 truncate text-xs tabular-nums text-muted-foreground">{label}</span>
       <div
         role="meter"
@@ -30,7 +30,7 @@ function ProgressMeter({
         aria-valuemin={0}
         aria-valuemax={total}
         aria-valuenow={done}
-        className="flex h-1 w-16 shrink-0 gap-0.5"
+        className="flex h-1 w-16 min-w-6 gap-0.5 overflow-hidden"
       >
         {total <= MAX_SEGMENTS ? (
           Array.from({ length: total }, (_, index) => (

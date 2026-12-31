@@ -130,7 +130,7 @@ export function formatIssueBody(input: {
 
   const footer = footerParts.join("\n\n");
   if (issue.body.trim().length === 0) {
-    return footerParts.length === 0 ? FOOTER_MARKER : `${FOOTER_MARKER}\n\n${footer}`;
+    return footerParts.length === 0 ? "" : `${FOOTER_MARKER}\n\n${footer}`;
   }
 
   const body = issue.body.trimEnd();

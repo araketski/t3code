@@ -45,7 +45,7 @@ it("appends the marker without tasks or links", () => {
     relations: emptyRelations,
     linked: new Map(),
   });
-  expect(empty).toBe(FOOTER_MARKER);
+  expect(empty).toBe("");
 });
 
 // @mara verifies REQ-ZBAN-ISSUES
