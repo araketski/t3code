@@ -62,26 +62,46 @@ const isBetterSnapshot = (
   return Date.parse(candidate.linkedAt) > Date.parse(current.linkedAt);
 };
 
+const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 // @mara implements REQ-ZBAN-ACTIVITY
 export function issueLinkedPullRequests(
   key: string,
   threads: ReadonlyArray<LinkedThread>,
+  issueBody = "",
 ): ReadonlyArray<IssueLinkedPullRequest> {
-  const escaped = key
-    .trim()
-    .toLowerCase()
-    .replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const escaped = escapeRegExp(key.trim().toLowerCase());
   const matcher =
     escaped.length > 0 ? new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`, "i") : null;
+  const body = issueBody.toLowerCase();
+  const namesKey = (text: string): boolean => matcher !== null && matcher.test(text);
   const mentionsKey = (pr: LinkedThreadPullRequest): boolean =>
-    matcher !== null &&
-    ((pr.title !== null && matcher.test(pr.title)) ||
-      (pr.headBranch !== null && matcher.test(pr.headBranch)));
+    (pr.title !== null && namesKey(pr.title)) ||
+    (pr.headBranch !== null && namesKey(pr.headBranch));
+
+  const keysByNumber = new Map<number, Set<string>>();
+  for (const thread of threads) {
+    for (const pr of thread.pullRequests) {
+      const keys = keysByNumber.get(pr.number) ?? new Set<string>();
+      keys.add(pr.key);
+      keysByNumber.set(pr.number, keys);
+    }
+  }
+  const namesUrl = (pr: LinkedThreadPullRequest): boolean => {
+    const url = pr.url.trim().toLowerCase().replace(/\/+$/, "");
+    if (url.length === 0) return false;
+    return new RegExp(`${escapeRegExp(url)}/?(?![0-9a-z/])`).test(body);
+  };
+  const namesNumber = (pr: LinkedThreadPullRequest): boolean =>
+    keysByNumber.get(pr.number)?.size === 1 &&
+    new RegExp(`(?<!\\d)#${pr.number}(?!\\d)`).test(body);
+  const namesPullRequest = (pr: LinkedThreadPullRequest): boolean =>
+    mentionsKey(pr) || namesUrl(pr) || namesNumber(pr);
 
   const deduped = new Map<string, LinkedThreadPullRequest>();
   for (const thread of threads) {
     const candidates =
-      thread.issueCount <= 1 ? thread.pullRequests : thread.pullRequests.filter(mentionsKey);
+      thread.issueCount <= 1 ? thread.pullRequests : thread.pullRequests.filter(namesPullRequest);
     for (const pr of candidates) {
       const id = pr.key;
       const existing = deduped.get(id);
@@ -115,6 +135,8 @@ export function issueActivity(
     readonly state: IssueState;
     readonly closedAt: string | null;
     readonly projectFolderClosed: boolean;
+    /** The current copy's body text, as zban stores it. */
+    readonly body: string;
   },
   threads: ReadonlyArray<LinkedThread>,
   calls: ReadonlyArray<IssueToolCall>,
@@ -248,6 +270,6 @@ export function issueActivity(
     comments: entries
       .toSorted((a, b) => a.sortAt - b.sortAt || a.order - b.order)
       .map(({ comment }) => comment),
-    linkedPullRequests: issueLinkedPullRequests(issue.key, threads),
+    linkedPullRequests: issueLinkedPullRequests(issue.key, threads, issue.body),
   };
 }

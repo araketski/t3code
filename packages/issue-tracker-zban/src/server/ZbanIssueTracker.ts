@@ -870,7 +870,12 @@ export const make = Effect.gen(function* () {
       });
       return {
         ...summary,
-        ...issueActivity({ ...summary, projectFolderClosed }, linkedThreads, calls, input.scope),
+        ...issueActivity(
+          { ...summary, projectFolderClosed, body: issue.body },
+          linkedThreads,
+          calls,
+          input.scope,
+        ),
         body,
         viewer: null,
         viewerPermissions: READ_ONLY,
