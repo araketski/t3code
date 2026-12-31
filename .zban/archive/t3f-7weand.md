@@ -21,13 +21,13 @@ A side chat copies its parent's issue links and pull requests. T3 Code does not 
 
 The logic stays in `packages/issue-tracker-zban` (ADR-1). `closesIssue` stays false.
 
-- [x] `t3f-3rjqv6` shows #3, which its file names, and not #6, which it does not, checked with `read_issue` on a copy of the owner's data
+- [x] From its multi-issue thread, `t3f-3rjqv6` gets #3, which its file names, and not #6, which it does not. Checked with the real matcher on a copy of the owner's data instead of `read_issue`, because the dev copy holds no pull requests. #6 still shows, from a second thread linked only to this issue
 - [x] A pull request that names neither the key nor appears in the file stays hidden for a thread linked to several issues
 - [x] REQ-ZBAN-ACTIVITY states the rule
 
 ## Summary of Changes
 
-- `issueLinkedPullRequests` in `issueActivity.ts` also includes, from a thread linked to several issues, a pull request that the issue's current file names by URL (also a sub-page of it) or as a standalone `#N` / `PR #N`, when exactly one linked pull request has that number. `ZbanIssueTracker.getIssue` passes the raw body. Colours (`#3b82f6`), `owner/repo#3`, `page#3`, Markdown link targets (`(#3)`, `(#3.1)`, `(#3 "Setup")`, `( #3 )`) and entities (`&#3;`) never count; each case is in the test.
+- `issueLinkedPullRequests` in `issueActivity.ts` also includes, from a thread linked to several issues, a pull request that the issue's current file names by URL (also a sub-page of it) or as a standalone `#N` / `PR #N`, when exactly one linked pull request has that number. `ZbanIssueTracker.getIssue` passes the raw body. A colour that runs into letters (`#3b82f6`), `owner/repo#3`, `page#3`, inline link targets (`(#3)`, `(#3.1)`, `(#3 "Setup")`, `( #3 )`) and entities (`&#3;`) never count; each case is in the test. Still counted: a reference-style link definition (`[step]: #3`) and an all-digit colour (`#123`) when a linked pull request has that number.
 - Proof on real data: a read-only copy of the owner's `statev2.sqlite`, the current `t3f-3rjqv6` file and the real `issueLinkedPullRequests` (not `read_issue` through a server, since the dev copy holds no pull requests). From the multi-issue thread "Fork releases and in-app updates" alone (PRs 3, 6, 8, 9, 14, 21) it returns #3 only; without the body it returns none. The full result is #3 and #6, because a second thread linked only to this issue made both, and a single-issue thread counts all its pull requests, as REQ-ZBAN-ACTIVITY says. The copy was deleted afterwards.
 - `vp test run packages/issue-tracker-zban` passed; `dev checks` passed on the PR head. Reviews: Codex GPT-6.3 Astra over five rounds found the anchor and entity cases, all fixed; the last round passed.
 - Tried and ruled out: parsing the whole body for any `#N` (matched colours and anchors).
