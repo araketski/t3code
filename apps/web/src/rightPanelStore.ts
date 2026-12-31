@@ -144,7 +144,7 @@ export function decodeThreadSurface(surface: object): ThreadSurface | null {
 }
 
 const RIGHT_PANEL_STORAGE_KEY = "t3code:right-panel-state:v2";
-const RIGHT_PANEL_STORAGE_VERSION = 17;
+const RIGHT_PANEL_STORAGE_VERSION = 18;
 
 export const PULL_REQUESTS_PANEL_REF = scopeThreadRef(
   EnvironmentId.make("pull-requests-panel"),
@@ -448,6 +448,21 @@ export interface IssueSurfaceTarget {
   url?: string;
 }
 
+const ZBAN_TRACKER = "zban";
+/** zban's own host, which an opener may spell out or leave out for the same issue. */
+const ZBAN_HOST = "zban";
+
+/**
+ * One spelling per zban issue: openers pass its key in either case and may leave its own host out.
+ * Storing zban's canonical key and host keeps one tab, one id and one detail query per issue.
+ */
+function canonicalIssueTarget<T extends Pick<IssueSurfaceTarget, "tracker" | "host" | "key">>(
+  target: T,
+): T {
+  if (target.tracker !== ZBAN_TRACKER) return target;
+  return { ...target, host: ZBAN_HOST, key: target.key.toUpperCase() };
+}
+
 function issueSurfaceId(target: Omit<IssueSurfaceTarget, "url">): IssueSurface["id"] {
   const environment =
     target.environmentId === undefined ? "" : `${encodeURIComponent(target.environmentId)}:`;
@@ -455,7 +470,8 @@ function issueSurfaceId(target: Omit<IssueSurfaceTarget, "url">): IssueSurface["
   return `issue:${environment}${encodeURIComponent(target.projectId)}:${target.tracker}:${host}${encodeURIComponent(target.scope.toLowerCase())}:${encodeURIComponent(target.key)}`;
 }
 
-function issueSurface(target: IssueSurfaceTarget): IssueSurface {
+function issueSurface(input: IssueSurfaceTarget): IssueSurface {
+  const target = canonicalIssueTarget(input);
   return {
     id: issueSurfaceId(target),
     kind: "issue",
@@ -921,12 +937,14 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                         return [];
                       }
                       const { environmentId, ...rest } = surface;
-                      return [
-                        issueSurface({
-                          ...rest,
-                          ...(typeof environmentId === "string" ? { environmentId } : {}),
-                        }),
-                      ];
+                      const migrated = issueSurface({
+                        ...rest,
+                        ...(typeof environmentId === "string" ? { environmentId } : {}),
+                      });
+                      if (migrated.id !== surface.id)
+                        renamedSurfaceIds.set(surface.id, migrated.id);
+                      savedIdOf.set(migrated, surface.id);
+                      return [migrated];
                     }
                     if (surface.kind !== "terminal") return [surface];
                     if (

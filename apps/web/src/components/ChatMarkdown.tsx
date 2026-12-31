@@ -1495,6 +1495,25 @@ function MarkdownCode({
     projectId,
     threadRef,
   } = use(ChatMarkdownRendererContext);
+  if (node?.properties?.dataInlineCode != null) {
+    const codeText = nodeToPlainText(children);
+    if (issuesEnabled && environmentId !== null && isZbanIssueKeyForm(codeText)) {
+      return (
+        <ZbanIssueLink
+          environmentId={environmentId}
+          projects={issueProjects}
+          projectId={projectId ?? (threadRef ? readThreadShell(threadRef)?.projectId : undefined)}
+          source={{ key: codeText }}
+          copyMarkdown={`\`${codeText}\``}
+          openIssueLink={openIssueLink}
+        >
+          <code {...props} className={className}>
+            {children}
+          </code>
+        </ZbanIssueLink>
+      );
+    }
+  }
   if (!sourceControlContent && node?.properties?.dataInlineCode != null) {
     const codeText = nodeToPlainText(children);
     const fileLinkMeta = resolveInlineCodeFileLinkMeta(
@@ -1514,22 +1533,6 @@ function MarkdownCode({
         `\`${codeText}\``,
         true,
         inlineCodeFilePathCandidate(codeText) ?? codeText.trim(),
-      );
-    }
-    if (issuesEnabled && environmentId !== null && isZbanIssueKeyForm(codeText)) {
-      return (
-        <ZbanIssueLink
-          environmentId={environmentId}
-          projects={issueProjects}
-          projectId={projectId ?? (threadRef ? readThreadShell(threadRef)?.projectId : undefined)}
-          source={{ key: codeText }}
-          copyMarkdown={`\`${codeText}\``}
-          openIssueLink={openIssueLink}
-        >
-          <code {...props} className={className}>
-            {children}
-          </code>
-        </ZbanIssueLink>
       );
     }
   }
@@ -2584,11 +2587,13 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
         case "input":
           return node.properties.type === "checkbox" && onTaskListChange !== undefined;
         case "code": {
-          if (sourceControlContent || node.properties.dataInlineCode == null) return false;
+          if (node.properties.dataInlineCode == null) return false;
           const codeText = hastPlainTextDeep(node).trim();
           return (
             isZbanIssueKeyForm(codeText) ||
-            resolveInlineCodeFileLinkMeta(codeText, cwd, imageBaseDir ?? cwd, homeDirectory) != null
+            (!sourceControlContent &&
+              resolveInlineCodeFileLinkMeta(codeText, cwd, imageBaseDir ?? cwd, homeDirectory) !=
+                null)
           );
         }
         case "p":

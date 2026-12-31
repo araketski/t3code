@@ -1,5 +1,14 @@
 import { issueUrl, type IssueDetail, type IssueStatus } from "@convesoft/zban";
 
+import {
+  FOOTER_MARKER,
+  FOOTER_RULE,
+  formatChildrenHeading,
+  formatTaskLine,
+  taskProgress,
+} from "../shared/generatedFooter.ts";
+import { statusName } from "./statusName.ts";
+
 export interface LinkedIssueMeta {
   readonly id: string;
   readonly title: string;
@@ -64,12 +73,6 @@ export function referencedIssueKeys(relations: IssueRelations): ReadonlyArray<st
   return [...new Set(keys.map((key) => key.toLowerCase()))];
 }
 
-function taskProgress(checklist: LinkedIssueMeta["checklist"]): string {
-  return checklist.total === 1
-    ? `${checklist.checked} of 1 task`
-    : `${checklist.checked} of ${checklist.total} tasks`;
-}
-
 export function escapeMarkdownTitle(text: string): string {
   return text
     .replace(/\s+/g, " ")
@@ -89,8 +92,8 @@ function formatRow(
   const url = issueUrl({ directory: scope, key: meta.id });
   const suffix =
     includeTasks && meta.checklist.total > 0
-      ? `(\`${meta.status}\`, ${taskProgress(meta.checklist)})`
-      : `(\`${meta.status}\`)`;
+      ? `(${statusName(meta.status)}, ${taskProgress(meta.checklist)})`
+      : `(${statusName(meta.status)})`;
   return `- [\`${meta.id}\`](<${url}>) ${escapeMarkdownTitle(meta.title)} ${suffix}`;
 }
 
@@ -105,7 +108,7 @@ export function formatIssueBody(input: {
   const footerParts: string[] = [];
 
   if (issue.checklist.total > 0) {
-    footerParts.push(`**Tasks:** ${taskProgress(issue.checklist)}`);
+    footerParts.push(formatTaskLine(issue.checklist));
   }
 
   const groups: string[] = [];
@@ -115,7 +118,7 @@ export function formatIssueBody(input: {
     let heading = `**${label}**`;
     if (field === "children" && keys.every((key) => linked.has(key.toLowerCase()))) {
       const closed = keys.filter((key) => linked.get(key.toLowerCase())?.state === "closed").length;
-      heading = `**${label}** (${closed} of ${keys.length} closed)`;
+      heading = formatChildrenHeading(closed, keys.length);
     }
     const rows = keys.map((key) => formatRow(scope, key, linked, includeTasks));
     groups.push(`${heading}\n${rows.join("\n")}`);
@@ -125,10 +128,13 @@ export function formatIssueBody(input: {
     footerParts.push(`## Links\n\n${groups.join("\n\n")}`);
   }
 
-  if (footerParts.length === 0) return issue.body;
-
   const footer = footerParts.join("\n\n");
-  if (issue.body.trim().length === 0) return footer;
+  if (issue.body.trim().length === 0) {
+    return footerParts.length === 0 ? "" : `${FOOTER_MARKER}\n\n${footer}`;
+  }
 
-  return `${issue.body.trimEnd()}\n\n---\n\n${footer}`;
+  const body = issue.body.trimEnd();
+  if (footerParts.length === 0) return `${body}\n\n${FOOTER_MARKER}`;
+
+  return `${body}\n\n${FOOTER_MARKER}${FOOTER_RULE}${footer}`;
 }

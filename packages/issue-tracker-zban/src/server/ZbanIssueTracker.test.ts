@@ -164,7 +164,7 @@ it.effect("reads the issues of T3 project folders, and of no other folder on the
     const closed = yield* tracker.getIssue({ ...at(root), key: "APP-BBBBBB" });
     expect(closed).toMatchObject({
       title: "Closed one",
-      state: { category: "closed", name: "done", closeReason: "completed" },
+      state: { category: "closed", name: "Done", closeReason: "completed" },
     });
     expect(closed.body).toContain("Body of Closed one.");
     expect(tracker.parseIssueUrl(new URL(closed.url))).toMatchObject({

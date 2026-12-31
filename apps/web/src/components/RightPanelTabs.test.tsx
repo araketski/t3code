@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { surfaceShortcutActionForKey } from "./RightPanelTabs";
+import { issueSurfaceTitle, surfaceShortcutActionForKey } from "./RightPanelTabs";
 
 function shortcutEvent(
   key: string,
@@ -16,6 +16,14 @@ function shortcutEvent(
     ...overrides,
   };
 }
+
+describe("issue tab titles", () => {
+  it("shows zban keys in lower case and leaves other trackers' labels as they are", () => {
+    expect(issueSurfaceTitle({ tracker: "zban", key: "T3F-3RJQV6" })).toBe("t3f-3rjqv6");
+    expect(issueSurfaceTitle({ tracker: "linear", key: "ENG-7" })).toBe("ENG-7");
+    expect(issueSurfaceTitle({ tracker: "github", key: "42" })).toBe("#42");
+  });
+});
 
 describe("surface shortcuts", () => {
   const actions = [

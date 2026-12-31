@@ -102,6 +102,15 @@ vi.mock(import("../state/server"), async (original) => {
   const hostConfigs: Record<string, ReturnType<typeof hostConfig>> = {
     "host-linux": hostConfig("linux", false),
     "host-windows": hostConfig("windows", true),
+    "zban-host": Atom.make({
+      environment: {
+        platform: { os: "linux" },
+        capabilities: { issues: true, zbanIssueSummaries: true },
+      },
+      availableEditors: [],
+      settings: { providerInstances: {} },
+      providers: [],
+    }) as never,
   };
   return {
     ...actual,
@@ -150,14 +159,72 @@ vi.mock(import("../localApi"), async (original) => {
   };
 });
 const threadWorktrees = vi.hoisted(() => new Map<string, string>());
+const zban = vi.hoisted(() => ({
+  projects: null as unknown,
+  linked: new Map<string, unknown>(),
+  version: 0,
+}));
 vi.mock(import("../state/entities"), async (original) => {
   const actual = await original();
   return {
     ...actual,
+    useProjects: (() => zban.projects ?? actual.useProjects()) as never,
     readThreadShell: ((ref: { threadId: string }) => {
       const worktreePath = threadWorktrees.get(ref.threadId);
       return worktreePath === undefined ? actual.readThreadShell(ref as never) : { worktreePath };
     }) as never,
+  };
+});
+vi.mock(import("../state/issues"), async (original) => {
+  const { Atom } = await import("effect/reactivity");
+  const AsyncResult = await import("effect/reactivity/AsyncResult");
+  const actual = await original();
+  const linkedAtoms = new Map<string, unknown>();
+  return {
+    ...actual,
+    issueEnvironment: {
+      ...actual.issueEnvironment,
+      linked: ((_environmentId: unknown, ref: { key: string }) => {
+        const cacheKey = `${zban.version}:${ref.key}`;
+        let atom = linkedAtoms.get(cacheKey);
+        if (atom === undefined) {
+          atom = Atom.make(AsyncResult.success(zban.linked.get(ref.key) ?? null));
+          linkedAtoms.set(cacheKey, atom);
+        }
+        return atom;
+      }) as never,
+    },
+  };
+});
+vi.mock(import("../state/issueTrackers"), async (original) => {
+  const { Atom } = await import("effect/reactivity");
+  const AsyncResult = await import("effect/reactivity/AsyncResult");
+  const actual = await original();
+  const connections = Atom.make(
+    AsyncResult.success({
+      trackers: [
+        {
+          tracker: "zban",
+          displayName: "zban",
+          host: "zban",
+          scopeNoun: "folder",
+          local: true,
+          credential: { label: "zban", helpUrl: null },
+          connected: true,
+          account: null,
+          detail: null,
+          scopes: [{ key: "/repo", name: "/repo" }],
+        },
+      ],
+      bindings: { "project-1": { tracker: "zban", scope: "/repo" } },
+    }),
+  );
+  return {
+    ...actual,
+    issueTrackerEnvironment: {
+      ...actual.issueTrackerEnvironment,
+      connections: (() => connections) as never,
+    },
   };
 });
 vi.mock(import("../remoteOpen"), async (original) => ({
@@ -656,6 +723,84 @@ it("keeps a relative workflow run link in the app instead of opening a new windo
   await vi.waitFor(() => {
     expect(screen.router?.state.location.pathname).toBe("/workflows");
     expect(screen.router?.state.location.search).toMatchObject({ env: "env-1", run: "run-1" });
+  });
+});
+
+describe("ChatMarkdown zban links", () => {
+  const environmentId = EnvironmentId.make("zban-host");
+  const projectId = "project-1";
+  const seedIssue = () => {
+    setup();
+    zban.version += 1;
+    zban.projects = [
+      {
+        id: projectId,
+        environmentId,
+        isScratch: false,
+        workspaceRoot: "/repo",
+        repositoryIdentity: null,
+      },
+    ];
+    zban.linked.set("T3F-0C0FQX", {
+      tracker: "zban",
+      host: "zban",
+      scope: "/repo",
+      key: "T3F-0C0FQX",
+      displayKey: "t3f-0c0fqx",
+      title: "Polish the issue panel",
+      url: "zban:///repo/t3f-0c0fqx",
+      author: null,
+      state: { category: "open", name: "In progress" },
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      closedAt: null,
+      assignees: [],
+      labels: [],
+      commentCount: 0,
+    });
+    onTestFinished(() => {
+      zban.projects = null;
+      zban.linked.clear();
+    });
+  };
+
+  it("shows a found issue's state icon and leaves an unknown key as text", async () => {
+    seedIssue();
+    await using screen = await renderText(
+      "`t3f-0c0fqx` and [Spec](zban:///repo/t3f-0c0fqx) and `t3f-zzzzzz`",
+      { environmentId, projectId: projectId as never },
+    );
+    const links = [...screen.container.querySelectorAll("a")];
+    expect(links).toHaveLength(2);
+    for (const link of links) {
+      expect(link.firstElementChild?.matches('[role="img"][aria-label="In progress"]')).toBe(true);
+      // The hover card names the state, so the icon brings no tooltip of its own.
+      expect(link.querySelector("[data-slot=tooltip-trigger]")).toBeNull();
+    }
+    expect(links.map((link) => link.textContent)).toEqual(["t3f-0c0fqx", "Spec"]);
+    const unknown = [...screen.container.querySelectorAll("code")].find(
+      (code) => code.textContent === "t3f-zzzzzz",
+    );
+    expect(unknown).not.toBeUndefined();
+    expect(unknown?.closest("a")).toBeNull();
+  });
+
+  it("opens a key in backticks from pull request text and leaves a file path as code", async () => {
+    seedIssue();
+    await using screen = await renderText("See `t3f-0c0fqx` and `src/app.ts`.", {
+      cwd: "/home/alice/project",
+      environmentId,
+      projectId: projectId as never,
+      sourceControlContent: true,
+    });
+    const links = [...screen.container.querySelectorAll("a")];
+    expect(links.map((link) => link.textContent)).toEqual(["t3f-0c0fqx"]);
+    // A path in a pull request body names a file on the host, not the reader's disk.
+    expect(screen.container.querySelector(".chat-markdown-file-link")).toBeNull();
+    expect([...screen.container.querySelectorAll("code")].map((code) => code.textContent)).toEqual([
+      "t3f-0c0fqx",
+      "src/app.ts",
+    ]);
   });
 });
 

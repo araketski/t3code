@@ -3,6 +3,7 @@ import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { useClosedViewStore } from "./closedViewStore";
+import { issueSurfaceTitle } from "./components/RightPanelTabs";
 import { createMemoryStorage } from "./lib/storage";
 import {
   hostRightPanel,
@@ -602,6 +603,95 @@ describe("rightPanelStore", () => {
     const merged = selectThreadRightPanelState(both.byThreadKey, refA);
     expect(merged.surfaces).toEqual([{ ...hosted, detailTab: "code" }]);
     expect(merged.activeSurfaceId).toBe(hosted.id);
+  });
+
+  it("opens one zban issue in one tab whatever its key's case or default host, labelled in zban's lower case", () => {
+    const store = useRightPanelStore.getState();
+    const issue = {
+      projectId: "project-a",
+      tracker: "zban",
+      host: "zban",
+      scope: "/work/t3code",
+      key: "T3F-3RJQV6",
+      url: "zban:///work/t3code/t3f-3rjqv6",
+    };
+    // The thread link's spelling: capitalized key and the default host.
+    store.openIssue(refA, issue);
+    // The list or chat link's spelling: lower-case key with the default host left out or cased.
+    const { host: _defaultHost, ...withoutHost } = issue;
+    store.openIssue(refA, { ...withoutHost, key: "t3f-3rjqv6" });
+    store.openIssue(refA, { ...issue, key: "t3f-3rjqv6", host: "Zban" });
+    const panel = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    expect(panel.surfaces).toHaveLength(1);
+    const [only] = panel.surfaces;
+    if (only?.kind !== "issue") throw new Error("expected one issue surface");
+    expect(panel.activeSurfaceId).toBe(only.id);
+    // The panel queries the issue as the list and thread rows do, so they share one cache entry.
+    expect([only.host, only.key]).toEqual(["zban", "T3F-3RJQV6"]);
+    expect(issueSurfaceTitle(only)).toBe("t3f-3rjqv6");
+
+    // Another tracker keeps its exact id and label.
+    const linear = {
+      projectId: "project-a",
+      tracker: "linear",
+      host: "linear.app",
+      scope: "ENG",
+      key: "ENG-7",
+    };
+    const { host: _linearHost, ...linearWithoutHost } = linear;
+    store.openIssue(refA, linear);
+    store.openIssue(refA, { ...linear, key: "eng-7" });
+    store.openIssue(refA, linearWithoutHost);
+    const other = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    expect(other.surfaces.slice(1).map((surface) => surface.id)).toEqual([
+      "issue:project-a:linear:linear.app:eng:ENG-7",
+      "issue:project-a:linear:linear.app:eng:eng-7",
+      "issue:project-a:linear:eng:ENG-7",
+    ]);
+  });
+
+  it("keeps a saved zban issue tab open under its normalised id and folds a duplicate spelling", async () => {
+    const hostedOldId = "issue:project-a:zban:zban:%2Fwork%2Ft3code:T3F-3RJQV6";
+    const hostlessOldId = "issue:project-a:zban::%2Fwork%2Ft3code:t3f-3rjqv6";
+    const saved = (id: string, host: string | undefined, key: string) => ({
+      id,
+      kind: "issue" as const,
+      projectId: "project-a",
+      tracker: "zban",
+      ...(host === undefined ? {} : { host }),
+      scope: "/work/t3code",
+      key,
+      url: "zban:///work/t3code/t3f-3rjqv6",
+    });
+    // Saved by the build before ids ignored zban key case; reloading must run the migration.
+    const { storage, name } = useRightPanelStore.persist.getOptions();
+    await storage!.setItem(name!, {
+      version: 17,
+      state: {
+        byThreadKey: {
+          "env-1:thread-A": {
+            isOpen: true,
+            activeSurfaceId: hostlessOldId,
+            surfaces: [
+              saved(hostedOldId, "zban", "T3F-3RJQV6"),
+              saved(hostlessOldId, undefined, "t3f-3rjqv6"),
+            ],
+          },
+        },
+        threadPanelVisibilityByThreadKey: {},
+      },
+    });
+    await useRightPanelStore.persist.rehydrate();
+    const panel = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    // zban's own spelling, so a tab saved from the issue list or a thread row keeps its id.
+    const id = hostedOldId;
+    expect(panel.surfaces).toHaveLength(1);
+    const [only] = panel.surfaces;
+    if (only?.kind !== "issue") throw new Error("expected one issue surface");
+    expect(only.id).toBe(id);
+    expect(panel.activeSurfaceId).toBe(id);
+    expect([only.host, only.key]).toEqual(["zban", "T3F-3RJQV6"]);
+    expect(issueSurfaceTitle(only)).toBe("t3f-3rjqv6");
   });
 
   it("keeps side chat tabs saved before they became thread surfaces", () => {

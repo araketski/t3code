@@ -49,6 +49,7 @@ import {
 } from "./copyChoice.ts";
 import { issueActivity } from "./issueActivity.ts";
 import { collectIssueRelations, formatIssueBody, referencedIssueKeys } from "./issueBody.ts";
+import { statusName } from "./statusName.ts";
 import * as ZbanProjects from "./ZbanProjects.ts";
 import * as ZbanThreads from "./ZbanThreads.ts";
 
@@ -124,11 +125,12 @@ type ZbanCall<A> = (input: {
 }) => Promise<A>;
 
 function toState({ state, status }: ZbanIssue): IssueState {
+  const name = statusName(status);
   return state === "open"
-    ? { category: "open", name: status }
+    ? { category: "open", name }
     : {
         category: "closed",
-        name: status,
+        name,
         closeReason: status === "done" ? "completed" : status,
       };
 }
@@ -860,7 +862,7 @@ export const make = Effect.gen(function* () {
         );
         for (const { issue: item } of linkedSummaries) linked.set(item.id.toLowerCase(), item);
       }
-      // Safe while edit is false; enabling edits later must strip this generated footer first.
+      // Safe while edit is false; enabling edits later must strip this generated footer, including its <!-- zban-footer --> marker, first.
       const body = formatIssueBody({ scope: input.scope, issue, relations, linked });
       const calls = yield* threads.issueCalls({
         threadIds: linkedThreads.map(({ id }) => id),
@@ -868,7 +870,12 @@ export const make = Effect.gen(function* () {
       });
       return {
         ...summary,
-        ...issueActivity({ ...summary, projectFolderClosed }, linkedThreads, calls, input.scope),
+        ...issueActivity(
+          { ...summary, projectFolderClosed, body: issue.body },
+          linkedThreads,
+          calls,
+          input.scope,
+        ),
         body,
         viewer: null,
         viewerPermissions: READ_ONLY,

@@ -67,7 +67,7 @@ import {
 import { isElectron } from "~/env";
 import type { DesktopPreviewOverlay } from "~/previewStateStore";
 import { linkedThreadTitle } from "~/linkedThreadSurface";
-import { isPreviewFileSurface, type RightPanelSurface } from "~/rightPanelStore";
+import { isPreviewFileSurface, type IssueSurface, type RightPanelSurface } from "~/rightPanelStore";
 import { cn } from "~/lib/utils";
 import { issueStatePresentation } from "~/components/issue/issuePresentation";
 import { issueEnvironment } from "~/state/issues";
@@ -658,6 +658,14 @@ function RightPanelEmptyState(props: {
   );
 }
 
+/** A tracker's own spelling of an issue key for its tab; other trackers name theirs as stored. */
+export function issueSurfaceTitle(surface: Pick<IssueSurface, "tracker" | "key">): string {
+  // A git host numbers its issues; a tracker with keys of its own, such as Linear, names them.
+  // zban writes its keys in lower case, where T3 Code's links hold them capitalized.
+  if (surface.tracker === "zban") return surface.key.toLowerCase();
+  return /^\d+$/.test(surface.key) ? `#${surface.key}` : surface.key;
+}
+
 function surfaceTitle(
   surface: RightPanelSurface,
   sessions: Readonly<Record<string, PreviewSessionSnapshot>>,
@@ -685,8 +693,7 @@ function surfaceTitle(
     case "subagents":
       return resolve(msg("Subagents"));
     case "issue":
-      // A git host numbers its issues; a tracker with keys of its own, such as Linear, names them.
-      return /^\d+$/.test(surface.key) ? `#${surface.key}` : surface.key;
+      return issueSurfaceTitle(surface);
     case "device":
       return surface.title ?? surface.target?.name ?? resolve(msg("Device"));
     case "thread":

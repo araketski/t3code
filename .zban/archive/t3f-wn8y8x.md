@@ -1,9 +1,10 @@
 ---
 title: Open a zban key in backticks from a pull request or issue body
-status: todo
+status: done
 type: bug
 discovered_from: t3f-8b9rk2
 created_at: 2026-12-31T13:37:49Z
+closed_at: 2026-12-31T14:29:03Z
 ---
 
 In chat, a zban key in backticks such as `t3f-0c0fqx` opens the issue panel and shows the hover card (PR #7). In a pull request's body or comments, and in an issue's body or Activity, the same key stays plain code.
@@ -20,7 +21,13 @@ A key that is not an issue of the project stays plain text, as in chat. A key wi
 
 Desktop and web only (ADR-4).
 
-- [ ] A zban key in backticks opens the issue and shows the hover card in a pull request's body and comments
-- [ ] The same works in an issue's body and Activity
-- [ ] A file path in backticks in a pull request body is still not a link
-- [ ] Checked in a dev build on a pull request whose body names a zban key, with a screenshot in the pull request
+- [x] A zban key in backticks opens the issue and shows the hover card in a pull request's body and comments
+- [x] The same works in an issue's body and Activity
+- [x] A file path in backticks in a pull request body is still not a link
+- [x] Checked in a dev build on a pull request whose body names a zban key, with a screenshot in the pull request
+
+## Summary of Changes
+
+- `MarkdownCode` in `ChatMarkdown.tsx` runs the zban key branch for any inline code; only the file chip stays behind `!sourceControlContent`. The browser test "opens a key in backticks from pull request text and leaves a file path as code" uses the real link with `sourceControlContent: true`; it failed before the change.
+- Proof: `ChatMarkdown.browser` passed (125). In a dev build PR #28's description shows `t3f-wn8y8x` and `t3f-y34w2p` as links with state icons, and a click opens the issue; a key in an issue body links too. Screenshot in the pull request.
+- Mara: REQ-ZBAN-ISSUES.

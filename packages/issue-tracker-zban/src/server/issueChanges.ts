@@ -3,6 +3,7 @@ import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 
 import { escapeMarkdownTitle } from "./issueBody.ts";
+import { statusName } from "./statusName.ts";
 import type { IssueToolCall, IssueToolChanges } from "./ZbanThreads.ts";
 
 export interface RawIssueToolRow {
@@ -475,7 +476,7 @@ export function summarizeIssueCall(
     );
   }
   if (changes.status !== null && !(options.omitClosingStatus && isClosingStatus(changes.status))) {
-    clauses.push(`moved to ${boundedInline(changes.status, 40)}`);
+    clauses.push(`moved to ${boundedInline(statusName(changes.status), 40)}`);
   }
 
   if (clauses.length === 0) return null;

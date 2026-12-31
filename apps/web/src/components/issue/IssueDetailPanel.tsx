@@ -94,6 +94,7 @@ import { ReactionBar } from "../pullRequest/PullRequestReactions";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
 import {
   IssueGlyph,
+  IssueHeaderExtra,
   issueTrackerPresentation,
   issueStatePresentation,
   showsIssueAuthor,
@@ -781,6 +782,7 @@ export function IssueDetailPanel({
               </span>
             )}
             <span className="flex-1" />
+            <IssueHeaderExtra detail={detail} />
             {stateControl}
             <IssueThreadLinks
               key={`${environmentId}:${detail.url}`}

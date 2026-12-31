@@ -91,6 +91,7 @@ const openIssue = {
   state: { category: "open", name: "todo" },
   closedAt: null,
   projectFolderClosed: false,
+  body: "",
 } as const;
 
 const closedIssue = (closedAt: string) =>
@@ -99,6 +100,7 @@ const closedIssue = (closedAt: string) =>
     state: { category: "closed", name: "done" },
     closedAt,
     projectFolderClosed: true,
+    body: "",
   }) as const;
 
 // @mara verifies REQ-ZBAN-ACTIVITY
@@ -118,6 +120,7 @@ it("tells who works on an issue from the threads it is linked to", () => {
     state: { category: "open", name: "todo" },
     closedAt: null,
     projectFolderClosed: false,
+    body: "",
   } as const;
   const closedAt = "2026-12-02T10:00:00Z";
   const closed = {
@@ -125,6 +128,7 @@ it("tells who works on an issue from the threads it is linked to", () => {
     state: { category: "closed", name: "done" },
     closedAt,
     projectFolderClosed: true,
+    body: "",
   } as const;
   const names = (issue: Parameters<typeof issueActivity>[0], linked: ReadonlyArray<LinkedThread>) =>
     issueActivity(issue, linked, [], "/work/app").assignees.map(({ login }) => login);
@@ -321,7 +325,7 @@ it("keeps an earlier undone closing as an ordinary status change", () => {
     { id: "worker", body: "Worked on it in <t3-thread://v1/worker>", login: "Claude Opus 5.6" },
     {
       id: "call:close-earlier",
-      body: "Moved to done in <t3-thread://v1/first>",
+      body: "Moved to Done in <t3-thread://v1/first>",
       login: "GPT-6.3-Astra",
     },
     { id: "closed", body: "Closed in <t3-thread://v1/worker>", login: "Claude Opus 5.6" },
@@ -371,7 +375,7 @@ it("matches a closing call without output closed_at within ten seconds", () => {
     { id: "closed", body: "Closed", login: "zban" },
     {
       id: "call:close-outside",
-      body: "Moved to done in <t3-thread://v1/worker>",
+      body: "Moved to Done in <t3-thread://v1/worker>",
       login: "Claude Opus 5.6",
     },
   ]);
@@ -490,7 +494,7 @@ it("keeps closing attribution on the original closer when a later call changes d
       id: "call:later-cancel",
       author: "GPT-6.3-Astra",
       createdAt: "2026-12-03T12:00:00.000Z",
-      firstLine: "Added Note, moved to cancelled in <t3-thread://v1/second>",
+      firstLine: "Added Note, moved to Cancelled in <t3-thread://v1/second>",
     },
   ]);
 
@@ -503,7 +507,7 @@ it("keeps closing attribution on the original closer when a later call changes d
   );
   expect(omittedOutputActivity.comments.map(({ id, body }) => [id, body.split("\n")[0]])).toEqual([
     ["closed", "Closed in <t3-thread://v1/first>"],
-    ["call:later-cancel", "Added Note, moved to cancelled in <t3-thread://v1/second>"],
+    ["call:later-cancel", "Added Note, moved to Cancelled in <t3-thread://v1/second>"],
   ]);
 
   // A close -> reopen -> close sequence within 10s credits the post-reopen closer even without output.
@@ -536,8 +540,8 @@ it("keeps closing attribution on the original closer when a later call changes d
     "/work/app",
   );
   expect(fastReopenClose.comments.map(({ id, body }) => [id, body])).toEqual([
-    ["call:fast-close-1", "Moved to done in <t3-thread://v1/first>"],
-    ["call:fast-reopen", "Moved to in-progress in <t3-thread://v1/first>"],
+    ["call:fast-close-1", "Moved to Done in <t3-thread://v1/first>"],
+    ["call:fast-reopen", "Moved to In progress in <t3-thread://v1/first>"],
     ["closed", "Closed in <t3-thread://v1/second>"],
   ]);
 
@@ -649,6 +653,145 @@ it("filters pull requests on multi-issue threads to those naming the issue key",
     ],
   };
   expect(issueLinkedPullRequests("APP.V2", [dotted]).map(({ number }) => number)).toEqual([11]);
+});
+
+// @mara verifies REQ-ZBAN-ACTIVITY
+it("shows a pull request that the issue body names by URL or number on a multi-issue thread", () => {
+  const linked = {
+    ...thread("worker", "implementation", "active"),
+    issueCount: 2,
+    pullRequests: [
+      pullRequest(10, { title: "Refactor", headBranch: "fix/refactor" }),
+      pullRequest(11, { title: "Ship", headBranch: "fix/ship" }),
+      pullRequest(12, { title: "Docs", headBranch: "fix/docs" }),
+      pullRequest(13, { title: "Other", headBranch: "fix/other" }),
+    ],
+  };
+  const body = [
+    "See HTTPS://GITHUB.COM/Araketski/T3Code/pull/10/ for the refactor.",
+    "Then PR #11 and finally #12.",
+  ].join("\n");
+
+  expect(
+    issueActivity({ ...openIssue, body }, [linked], [], "/work/app").linkedPullRequests.map(
+      ({ number }) => number,
+    ),
+  ).toEqual([12, 11, 10]);
+});
+
+// @mara verifies REQ-ZBAN-ACTIVITY
+it("bounds a pull request number named in the issue body", () => {
+  const three = pullRequest(3, { title: "Small change", headBranch: "fix/small" });
+  const thirtyOne = pullRequest(31, { title: "Big change", headBranch: "fix/big" });
+  const linked = {
+    ...thread("worker", "implementation", "active"),
+    issueCount: 2,
+    pullRequests: [thirtyOne],
+  };
+
+  expect(issueLinkedPullRequests("APP-AAAAAA", [linked], "Fixes #3")).toEqual([]);
+  expect(issueLinkedPullRequests("APP-AAAAAA", [linked], "Fixes PR #3")).toEqual([]);
+  expect(
+    issueLinkedPullRequests("APP-AAAAAA", [linked], "Fixes #31").map(({ number }) => number),
+  ).toEqual([31]);
+
+  const both = { ...linked, pullRequests: [three, thirtyOne] };
+  expect(
+    issueLinkedPullRequests("APP-AAAAAA", [both], "Fixes #3").map(({ number }) => number),
+  ).toEqual([3]);
+  // A color, an anchor or another repository's number is not this pull request.
+  for (const text of [
+    "Use #3b82f6 for icons",
+    "See other/project#3",
+    "Read page#3",
+    "Fixes #3_x",
+    "Follow [step 3](#3-setup)",
+    "It&#3;s an entity",
+    "Follow [step 3](#3)",
+    "Follow [step 3](#3.1)",
+    'Follow [step 3](#3 "Setup")',
+    "Follow [step 3]( #3 )",
+  ]) {
+    expect(issueLinkedPullRequests("APP-AAAAAA", [both], text)).toEqual([]);
+  }
+  expect(
+    issueLinkedPullRequests("APP-AAAAAA", [both], "(#3).").map(({ number }) => number),
+  ).toEqual([3]);
+  // A pull request's own sub-page names it; a longer number does not.
+  expect(
+    issueLinkedPullRequests(
+      "APP-AAAAAA",
+      [both],
+      "Files: https://github.com/araketski/t3code/pull/3/files",
+    ).map(({ number }) => number),
+  ).toEqual([3]);
+});
+
+// @mara verifies REQ-ZBAN-ACTIVITY
+it("matches a number shared across repositories only by URL", () => {
+  const githubPr = pullRequest(3, {
+    repository: "araketski/t3code",
+    url: "https://github.com/araketski/t3code/pull/3",
+    title: "GitHub change",
+    headBranch: "fix/github",
+    linkedAt: "2026-12-01T10:05:00.000Z",
+  });
+  const otherRepo = pullRequest(3, {
+    key: "github.com/other/repo#3",
+    repository: "other/repo",
+    url: "https://github.com/other/repo/pull/3",
+    title: "Other change",
+    headBranch: "fix/other",
+    linkedAt: "2026-12-01T10:04:00.000Z",
+  });
+  const linked = {
+    ...thread("worker", "implementation", "active"),
+    issueCount: 2,
+    pullRequests: [githubPr, otherRepo],
+  };
+
+  expect(issueLinkedPullRequests("APP-AAAAAA", [linked], "PR #3 and #3")).toEqual([]);
+  expect(
+    issueLinkedPullRequests(
+      "APP-AAAAAA",
+      [linked],
+      "See https://github.com/araketski/t3code/pull/3",
+    ).map(({ repository }) => repository),
+  ).toEqual(["araketski/t3code"]);
+  expect(
+    issueLinkedPullRequests(
+      "APP-AAAAAA",
+      [linked],
+      "See https://github.com/other/repo/pull/3/",
+    ).map(({ repository }) => repository),
+  ).toEqual(["other/repo"]);
+});
+
+// @mara verifies REQ-ZBAN-ACTIVITY
+it("keeps every pull request of a single-issue thread regardless of the issue body", () => {
+  const linked = {
+    ...thread("worker", "implementation", "active"),
+    issueCount: 1,
+    pullRequests: [pullRequest(20, { title: "Unrelated", headBranch: "fix/unrelated" })],
+  };
+
+  expect(
+    issueLinkedPullRequests("APP-AAAAAA", [linked], "PR #99").map(({ number }) => number),
+  ).toEqual([20]);
+});
+
+// @mara verifies REQ-ZBAN-ACTIVITY
+it("hides a pull request that neither names the key nor appears in the issue body", () => {
+  const linked = {
+    ...thread("worker", "implementation", "active"),
+    issueCount: 2,
+    pullRequests: [
+      pullRequest(30, { title: "Unrelated", headBranch: "fix/unrelated" }),
+      pullRequest(31, { title: "Another", headBranch: "fix/another" }),
+    ],
+  };
+
+  expect(issueLinkedPullRequests("APP-AAAAAA", [linked], "Nothing about them here.")).toEqual([]);
 });
 
 // @mara verifies REQ-ZBAN-ACTIVITY

@@ -53,6 +53,31 @@ const detail = vi.hoisted(() => ({
   linkedPullRequests: [],
 })) as unknown as IssueDetail;
 
+const zbanDetail = vi.hoisted(() => ({
+  ...detail,
+  tracker: "zban",
+  host: "zban",
+  scope: "/projects/app",
+  key: "zb-abc123",
+  displayKey: "zb-abc123",
+  url: "zban:////projects/app/zb-abc123",
+  writable: false,
+  capabilities: {
+    ...detail.capabilities,
+    edit: false,
+    assignees: false,
+    linkedPullRequests: true,
+    search: true,
+  },
+  viewerPermissions: {
+    setState: false,
+    comment: false,
+    edit: false,
+    labels: false,
+    assignees: false,
+  },
+})) as unknown as IssueDetail;
+
 const state = vi.hoisted(() => ({
   openLink: vi.fn(async () => {}),
   comment: vi.fn(async (_value: unknown): Promise<AsyncResult.AsyncResult<void, string>> =>
@@ -85,6 +110,7 @@ vi.mock(import("~/state/issues"), async (original) => {
   const Cause = await import("effect/Cause");
   const actual = await original();
   const detailAtom = Atom.make(AsyncResult.success(detail));
+  const zbanAtom = Atom.make(AsyncResult.success(zbanDetail));
   const serviceDeskDetail = {
     ...detail,
     tracker: "jira",
@@ -132,9 +158,11 @@ vi.mock(import("~/state/issues"), async (original) => {
           ? serviceDeskAtom
           : input.key === "SUP-13"
             ? otherIssueAtom
-            : input.key === "404"
-              ? failedAtom
-              : detailAtom) as never,
+            : input.key === "zb-abc123"
+              ? zbanAtom
+              : input.key === "404"
+                ? failedAtom
+                : detailAtom) as never,
       candidates: (() => candidatesAtom) as never,
       comment: { ...actual.issueEnvironment.comment, permissionAtom: () => allowed },
     },
@@ -283,6 +311,123 @@ describe("IssueDetailPanel", () => {
     const description = page.getByText("API مفتاح الوصول إلى الخدمة", { exact: true });
     await expect.element(description).toBeVisible();
     expect(getComputedStyle(description.element()).direction).toBe("rtl");
+  });
+
+  it("shows a zban issue's task meter in the header only when it has tasks", async () => {
+    setComments([]);
+    const zbanReference = {
+      projectId: "project-1" as never,
+      tracker: "zban" as never,
+      host: "zban",
+      scope: "/projects/app",
+      key: "zb-abc123",
+    };
+    (zbanDetail as { body: string }).body = [
+      "An issue body.",
+      "",
+      "<!-- zban-footer -->",
+      "",
+      "---",
+      "",
+      "**Tasks:** 3 of 5 tasks",
+    ].join("\n");
+    {
+      await using _screen = await render(
+        <IssueDetailPanel environmentId={"env-1" as never} reference={zbanReference} />,
+      );
+      const meter = page.getByRole("meter", { name: "Task progress" });
+      await expect.element(meter).toBeInTheDocument();
+      await expect.element(meter).toHaveAttribute("aria-valuenow", "3");
+      await expect.element(meter).toHaveAttribute("aria-valuemax", "5");
+      await expect.element(page.getByText("3 of 5 tasks")).toBeVisible();
+    }
+
+    (zbanDetail as { body: string }).body = [
+      "An issue body.",
+      "",
+      "<!-- zban-footer -->",
+      "",
+      "---",
+      "",
+      "**Tasks:** 1 of 3 tasks",
+      "",
+      "## Links",
+      "",
+      "**Children** (1 of 2 closed)",
+      "- [`app-aaaaaa`](<zban:///projects/app/app-aaaaaa>) Child (Done)",
+    ].join("\n");
+    {
+      await using _screen = await render(
+        <IssueDetailPanel environmentId={"env-1" as never} reference={zbanReference} />,
+      );
+      await expect.element(page.getByRole("meter")).toHaveLength(2);
+      const childMeter = page.getByRole("meter", { name: "Child issue progress" });
+      await expect.element(childMeter).toHaveAttribute("aria-valuenow", "1");
+      await expect.element(childMeter).toHaveAttribute("aria-valuemax", "2");
+      await expect.element(page.getByText("1 of 2 closed")).toBeVisible();
+      const taskMeter = page.getByRole("meter", { name: "Task progress" });
+      await expect.element(taskMeter).toHaveAttribute("aria-valuenow", "1");
+      await expect.element(taskMeter).toHaveAttribute("aria-valuemax", "3");
+      await expect.element(page.getByText("1 of 3 tasks")).toBeVisible();
+    }
+
+    (zbanDetail as { body: string }).body = [
+      "<!-- zban-footer -->",
+      "",
+      "## Links",
+      "",
+      "**Children** (1 of 2 closed)",
+      "- [`app-aaaaaa`](<zban:///projects/app/app-aaaaaa>) Child (Done)",
+    ].join("\n");
+    {
+      await using _screen = await render(
+        <IssueDetailPanel environmentId={"env-1" as never} reference={zbanReference} />,
+      );
+      await expect.element(page.getByRole("meter")).toHaveLength(1);
+      await expect
+        .element(page.getByRole("meter", { name: "Child issue progress" }))
+        .toBeInTheDocument();
+      await expect.element(page.getByText("1 of 2 closed")).toBeVisible();
+      await expect
+        .element(page.getByRole("meter", { name: "Task progress" }))
+        .not.toBeInTheDocument();
+    }
+
+    (zbanDetail as { body: string }).body = "- [x] one\n- [ ] two";
+    {
+      await using _screen = await render(
+        <IssueDetailPanel environmentId={"env-1" as never} reference={zbanReference} />,
+      );
+      await expect.element(page.getByRole("heading", { level: 2 })).toBeVisible();
+      await expect
+        .element(page.getByRole("meter", { name: "Task progress" }))
+        .not.toBeInTheDocument();
+    }
+
+    (zbanDetail as { body: string }).body = "No tasks here.";
+    {
+      await using _screen = await render(
+        <IssueDetailPanel environmentId={"env-1" as never} reference={zbanReference} />,
+      );
+      await expect.element(page.getByRole("heading", { level: 2 })).toBeVisible();
+      await expect
+        .element(page.getByRole("meter", { name: "Task progress" }))
+        .not.toBeInTheDocument();
+    }
+
+    const body = detail.body;
+    (detail as { body: string }).body = "- [x] one\n- [ ] two";
+    try {
+      await using _screen = await render(
+        <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />,
+      );
+      await expect.element(page.getByRole("heading", { level: 2 })).toBeVisible();
+      await expect
+        .element(page.getByRole("meter", { name: "Task progress" }))
+        .not.toBeInTheDocument();
+    } finally {
+      (detail as { body: string }).body = body;
+    }
   });
 
   it("offers the issue on GitHub when it fails to load", async () => {
