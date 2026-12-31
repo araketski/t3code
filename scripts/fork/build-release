@@ -47,7 +47,10 @@ main=$(git rev-parse FETCH_HEAD)
 nightly='^v[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{8}\.[0-9]+$'
 
 upstream_tag=
-upstream_releases=$(gh api "repos/$upstream/releases?per_page=100")
+# Three pages reach back about two months, for a main that trails upstream.
+upstream_releases=$(for page in 1 2 3; do
+  gh api "repos/$upstream/releases?per_page=100&page=$page" || exit
+done | jq -s add)
 releases=$(jq -r '.[] | "\(.tag_name) \(.target_commitish)"' <<<"$upstream_releases")
 while read -r tag commit; do
   [[ $tag =~ $nightly ]] || continue
@@ -57,7 +60,7 @@ while read -r tag commit; do
     break
   fi
 done < <(sort -rV <<<"$releases")
-[[ -n $upstream_tag ]] || die "main contains none of the last 100 upstream releases, sync upstream first"
+[[ -n $upstream_tag ]] || die "main contains none of the last 300 upstream releases, sync upstream first"
 
 # Tags, not releases: a deleted release can leave its tag, and gh would publish on that old commit.
 fork_tags=$(git ls-remote --tags --refs "https://github.com/$repo" | sed 's|.*refs/tags/||')

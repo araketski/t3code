@@ -12,8 +12,7 @@ interface Release {
 
 // GitHub accepts 65,535 characters for all inputs of a workflow run.
 const MAX_LENGTH = 60_000;
-// After a long gap, the newest nightlies are enough. This many summaries stay far below MAX_LENGTH,
-// and build-release's single page of releases always holds them.
+// After a long gap, the newest nightlies are enough. This many summaries stay far below MAX_LENGTH.
 const MAX_NIGHTLIES = 20;
 
 // apps/desktop/src/updates/releaseNotes.ts reads this layout for the Update popover: a line with
@@ -45,7 +44,7 @@ function composeReleaseNotes(
     // A few nightlies have only GitHub's own list, without counts or highlights.
     const changes =
       countIn(summary, /^\*\*v\S+\*\* · (\d+) changes?\b/m) ||
-      (list.match(/^\* .+ in https:\/\/\S+$/gm)?.length ?? 0);
+      (list.match(/^\* .+ by \S+ in https:\/\/\S+$/gm)?.length ?? 0);
     const more = bullets.length > 0 ? countIn(summary, /^### Plus (\d+) more /m) : changes;
     return { tag: tag_name, bullets, list, changes, more };
   });
@@ -59,15 +58,14 @@ function composeReleaseNotes(
         ? "upstream"
         : `${listed.length} upstream nightlies`;
   const count = changes === 0 ? "Changes" : changes === 1 ? "1 change" : `${changes} changes`;
-  const fixes = "bug fixes and performance improvements.";
 
   const render = (withChanges: boolean) =>
     [
       `**v${version}** · ${count} from ${source}`,
       bullets.join("\n"),
-      bullets.length > 0
-        ? more > 0 && `### Plus ${more} more ${fixes}`
-        : changes > 1 && `**${changes} ${fixes}**`,
+      bullets.length > 0 && more > 0
+        ? `### Plus ${more} more ${more === 1 ? "change" : "changes"}.`
+        : "",
       "<details>\n<summary>Full changelog</summary>",
       ...notes.flatMap(({ tag, list }) => [
         `## [${tag}](https://github.com/pingdotgg/t3code/releases/tag/${tag})`,
@@ -75,7 +73,7 @@ function composeReleaseNotes(
       ]),
       "</details>",
     ]
-      .filter((part) => part !== "" && part !== false)
+      .filter((part) => part !== "")
       .join("\n\n");
 
   const full = render(true);
