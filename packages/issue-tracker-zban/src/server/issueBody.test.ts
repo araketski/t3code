@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest";
 
-import { FOOTER_MARKER } from "../shared/generatedFooter.ts";
+import { bodyWithoutFooter, FOOTER_MARKER, readFooterLinks } from "../shared/generatedFooter.ts";
 import {
   collectIssueRelations,
   formatIssueBody,
@@ -265,4 +265,86 @@ it("names every zban status and keeps unknown status text", () => {
     custom: "custom",
     toString: "toString",
   });
+});
+
+// @mara verifies REQ-ZBAN-ISSUES
+it("reads back every linked issue that the footer writes, and nothing the author wrote", () => {
+  const authored = [
+    "Body with its own list:",
+    "",
+    "## Links",
+    "",
+    "**Parent**",
+    "- [`app-zzzzzz`](<zban:///tmp/project/app-zzzzzz>) Decoy (Done)",
+  ].join("\n");
+  const output = formatIssueBody({
+    scope: "/tmp/project",
+    issue: { body: authored, type: "epic", checklist: { checked: 1, total: 2 } },
+    relations: {
+      ...emptyRelations,
+      children: ["app-aaaaaa", "app-bbbbbb"],
+      blockedBy: ["app-cccccc", "app-missing"],
+      related: ["app-dddddd"],
+    },
+    linked: new Map([
+      [
+        "app-aaaaaa",
+        linkedIssue("app-aaaaaa", "Child (one)", "done", "closed", { checked: 3, total: 3 }),
+      ],
+      ["app-bbbbbb", linkedIssue("app-bbbbbb", "Child two", "in-progress", "open")],
+      ["app-cccccc", linkedIssue("app-cccccc", "Blocker", "cancelled", "closed")],
+      ["app-dddddd", linkedIssue("app-dddddd", "Fix [web] <Dialog> & `code`", "draft", "open")],
+    ]),
+  });
+
+  expect(readFooterLinks(output)).toEqual([
+    {
+      label: "Children",
+      links: [
+        {
+          key: "app-aaaaaa",
+          url: "zban:///tmp/project/app-aaaaaa",
+          title: "Child (one)",
+          state: { category: "closed", name: "Done", closeReason: "completed" },
+          tasks: { done: 3, total: 3 },
+        },
+        {
+          key: "app-bbbbbb",
+          url: "zban:///tmp/project/app-bbbbbb",
+          title: "Child two",
+          state: { category: "open", name: "In progress" },
+          tasks: null,
+        },
+      ],
+    },
+    {
+      label: "Blocked by",
+      links: [
+        {
+          key: "app-cccccc",
+          url: "zban:///tmp/project/app-cccccc",
+          title: "Blocker",
+          state: { category: "closed", name: "Cancelled", closeReason: "cancelled" },
+          tasks: null,
+        },
+        { key: "app-missing", url: null, title: null, state: null, tasks: null },
+      ],
+    },
+    {
+      label: "Related",
+      links: [
+        {
+          key: "app-dddddd",
+          url: "zban:///tmp/project/app-dddddd",
+          title: "Fix [web] <Dialog> & `code`",
+          state: { category: "open", name: "Draft" },
+          tasks: null,
+        },
+      ],
+    },
+  ]);
+  expect(bodyWithoutFooter(output)).toBe(authored);
+  // The author's own list is not a footer, so it yields no links.
+  expect(readFooterLinks(authored)).toEqual([]);
+  expect(readFooterLinks(`${authored}\n\n${FOOTER_MARKER}`)).toEqual([]);
 });

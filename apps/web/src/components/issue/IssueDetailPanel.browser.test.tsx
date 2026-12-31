@@ -80,6 +80,7 @@ const zbanDetail = vi.hoisted(() => ({
 
 const state = vi.hoisted(() => ({
   openLink: vi.fn(async () => {}),
+  pullRequestTarget: vi.fn((_input: unknown): unknown => null),
   comment: vi.fn(async (_value: unknown): Promise<AsyncResult.AsyncResult<void, string>> =>
     AsyncResult.success(undefined),
   ),
@@ -89,6 +90,14 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock(import("~/browser/useOpenLink"), () => ({ useOpenLink: () => state.openLink }));
+vi.mock(import("~/lib/openPullRequestLink"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    pullRequestLinkPanelTarget: ((input) =>
+      state.pullRequestTarget(input)) as typeof actual.pullRequestLinkPanelTarget,
+  };
+});
 vi.mock(import("~/state/use-atom-command"), async (original) => {
   const actual = await original();
   const { issueEnvironment } = await import("~/state/issues");
@@ -427,6 +436,139 @@ describe("IssueDetailPanel", () => {
         .not.toBeInTheDocument();
     } finally {
       (detail as { body: string }).body = body;
+    }
+  });
+
+  it("draws a zban issue's links as sections and opens them and its pull requests in the panel", async () => {
+    setComments([]);
+    const zbanReference = {
+      projectId: "project-1" as never,
+      tracker: "zban" as never,
+      host: "zban",
+      scope: "/projects/app",
+      key: "zb-abc123",
+    };
+    const body = zbanDetail.body;
+    const linkedPullRequests = zbanDetail.linkedPullRequests;
+    (zbanDetail as { body: string }).body = [
+      "What the author wrote.",
+      "",
+      "<!-- zban-footer -->",
+      "",
+      "---",
+      "",
+      "## Links",
+      "",
+      "**Children** (1 of 2 closed)",
+      "- [`app-aaaaaa`](<zban:///projects/app/app-aaaaaa>) First child (Done, 2 of 2 tasks)",
+      "- [`app-bbbbbb`](<zban:///projects/app/app-bbbbbb>) Second child (In progress)",
+      "",
+      "**Blocked by**",
+      "- [`app-cccccc`](<zban:///projects/app/app-cccccc>) A blocker (To do)",
+    ].join("\n");
+    (zbanDetail as { linkedPullRequests: unknown }).linkedPullRequests = [
+      {
+        url: "https://github.com/acme/app/pull/7",
+        repository: "acme/app",
+        number: 7,
+        title: "Fix the thing",
+        state: "open",
+        isDraft: false,
+        closesIssue: false,
+      },
+    ];
+    const onSelectIssue = vi.fn();
+    const onSelectPullRequest = vi.fn();
+    try {
+      await using _screen = await render(
+        <IssueDetailPanel
+          environmentId={"env-1" as never}
+          reference={zbanReference}
+          onSelectIssue={onSelectIssue}
+          onSelectPullRequest={onSelectPullRequest}
+        />,
+      );
+      await expect.element(page.getByText("What the author wrote.")).toBeVisible();
+      await expect.element(page.getByRole("heading", { name: "Links" })).not.toBeInTheDocument();
+      await expect.element(page.getByText("Children", { exact: true })).toBeVisible();
+      await expect.element(page.getByText("Blocked by", { exact: true })).toBeVisible();
+      await expect.element(page.getByText("2 of 2 tasks")).toBeVisible();
+
+      await page.getByRole("button", { name: /A blocker/ }).click();
+      expect(onSelectIssue).toHaveBeenCalledWith(
+        expect.objectContaining({
+          tracker: "zban",
+          scope: "/projects/app",
+          key: "APP-CCCCCC",
+          url: "zban:///projects/app/app-cccccc",
+        }),
+      );
+
+      // The project that owns the repository opens the pull request.
+      state.pullRequestTarget.mockReturnValueOnce({
+        project: { id: "project-2" },
+        host: "github.com",
+        repository: "acme/app",
+        number: 7,
+      });
+      await page.getByRole("button", { name: /Fix the thing/ }).click();
+      expect(state.pullRequestTarget).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          url: "https://github.com/acme/app/pull/7",
+          projectId: "project-1",
+          lendHostProject: true,
+        }),
+      );
+      expect(onSelectPullRequest).toHaveBeenCalledWith({
+        projectId: "project-2",
+        host: "github.com",
+        repository: "acme/app",
+        number: 7,
+      });
+      // A link that no project can read still reaches the browser.
+      onSelectPullRequest.mockClear();
+      await page.getByRole("button", { name: /Fix the thing/ }).click();
+      expect(onSelectPullRequest).not.toHaveBeenCalled();
+      expect(state.openLink).toHaveBeenLastCalledWith("https://github.com/acme/app/pull/7");
+    } finally {
+      (zbanDetail as { body: string }).body = body;
+      (zbanDetail as { linkedPullRequests: unknown }).linkedPullRequests = linkedPullRequests;
+    }
+  });
+
+  it("keeps a zban issue's links in the description where nothing can open them", async () => {
+    setComments([]);
+    const body = zbanDetail.body;
+    (zbanDetail as { body: string }).body = [
+      "What the author wrote.",
+      "",
+      "<!-- zban-footer -->",
+      "",
+      "---",
+      "",
+      "## Links",
+      "",
+      "**Blocked by**",
+      "- [`app-cccccc`](<zban:///projects/app/app-cccccc>) A blocker (To do)",
+    ].join("\n");
+    try {
+      await using _screen = await render(
+        <IssueDetailPanel
+          environmentId={"env-1" as never}
+          reference={{
+            projectId: "project-1" as never,
+            tracker: "zban" as never,
+            host: "zban",
+            scope: "/projects/app",
+            key: "zb-abc123",
+          }}
+        />,
+      );
+      await expect.element(page.getByRole("heading", { name: "Links" })).toBeVisible();
+      await expect.element(page.getByText(/A blocker/)).toBeVisible();
+      await expect.element(page.getByRole("button", { name: /A blocker/ })).not.toBeInTheDocument();
+    } finally {
+      (zbanDetail as { body: string }).body = body;
     }
   });
 
