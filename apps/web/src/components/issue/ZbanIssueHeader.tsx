@@ -1,4 +1,4 @@
-import { zbanChildProgress, zbanTaskProgress } from "@t3tools/client-runtime/zban-task-progress";
+import { zbanIssueProgress } from "@t3tools/client-runtime/zban-task-progress";
 import type { IssueDetail } from "@t3tools/contracts/issue";
 import { useGT } from "gt-react";
 import type { ReactNode } from "react";
@@ -35,11 +35,11 @@ function ProgressMeter({
           Array.from({ length: total }, (_, index) => (
             <span
               key={index}
-              className={cn("flex-1 rounded-full", index < done ? fill : "bg-muted")}
+              className={cn("flex-1 rounded-full", index < done ? fill : "bg-foreground/15")}
             />
           ))
         ) : (
-          <span className="flex-1 overflow-hidden rounded-full bg-muted">
+          <span className="flex-1 overflow-hidden rounded-full bg-foreground/15">
             <span
               className={cn("block h-full rounded-full", fill)}
               style={{ width: `${Math.min(100, (done / total) * 100)}%` }}
@@ -54,10 +54,9 @@ function ProgressMeter({
 /** A zban issue's header extra: a compact meter for its closed children and its tasks. */
 export function ZbanIssueHeader({ detail }: { readonly detail: IssueDetail }) {
   const gt = useGT();
-  const { done, total } = zbanTaskProgress(detail.body);
-  const children = zbanChildProgress(detail.body);
+  const { tasks, children } = zbanIssueProgress(detail.body);
+  const showTasks = tasks !== null && tasks.total > 0;
   const showChildren = children !== null && children.total > 0;
-  const showTasks = total > 0;
   if (!showChildren && !showTasks) return null;
   return (
     <div className="flex shrink-0 items-center gap-2">
@@ -76,9 +75,9 @@ export function ZbanIssueHeader({ detail }: { readonly detail: IssueDetail }) {
       ) : null}
       {showTasks ? (
         <ProgressMeter
-          label={gt`${{ done }} of ${{ total }} tasks`}
-          done={done}
-          total={total}
+          label={gt`${{ done: tasks.done }} of ${{ total: tasks.total }} tasks`}
+          done={tasks.done}
+          total={tasks.total}
           ariaLabel={gt`Task progress`}
         />
       ) : null}

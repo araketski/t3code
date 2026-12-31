@@ -323,11 +323,11 @@ describe("IssueDetailPanel", () => {
       key: "zb-abc123",
     };
     (zbanDetail as { body: string }).body = [
-      "- [x] one",
-      "- [x] two",
-      "- [x] three",
-      "- [ ] four",
-      "- [ ] five",
+      "An issue body.",
+      "",
+      "---",
+      "",
+      "**Tasks:** 3 of 5 tasks",
     ].join("\n");
     {
       await using _screen = await render(
@@ -341,11 +341,11 @@ describe("IssueDetailPanel", () => {
     }
 
     (zbanDetail as { body: string }).body = [
-      "- [x] one",
-      "- [ ] two",
-      "- [ ] three",
+      "An issue body.",
       "",
       "---",
+      "",
+      "**Tasks:** 1 of 3 tasks",
       "",
       "## Links",
       "",
@@ -382,6 +382,17 @@ describe("IssueDetailPanel", () => {
         .element(page.getByRole("meter", { name: "Child issue progress" }))
         .toBeInTheDocument();
       await expect.element(page.getByText("1 of 2 closed")).toBeVisible();
+      await expect
+        .element(page.getByRole("meter", { name: "Task progress" }))
+        .not.toBeInTheDocument();
+    }
+
+    (zbanDetail as { body: string }).body = "- [x] one\n- [ ] two";
+    {
+      await using _screen = await render(
+        <IssueDetailPanel environmentId={"env-1" as never} reference={zbanReference} />,
+      );
+      await expect.element(page.getByRole("heading", { level: 2 })).toBeVisible();
       await expect
         .element(page.getByRole("meter", { name: "Task progress" }))
         .not.toBeInTheDocument();

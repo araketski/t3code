@@ -1,6 +1,11 @@
 import { issueUrl, type IssueDetail, type IssueStatus } from "@convesoft/zban";
 
-import { formatChildrenHeading } from "../shared/childProgress.ts";
+import {
+  FOOTER_RULE,
+  formatChildrenHeading,
+  formatTaskLine,
+  taskProgress,
+} from "../shared/generatedFooter.ts";
 import { statusName } from "./statusName.ts";
 
 export interface LinkedIssueMeta {
@@ -67,12 +72,6 @@ export function referencedIssueKeys(relations: IssueRelations): ReadonlyArray<st
   return [...new Set(keys.map((key) => key.toLowerCase()))];
 }
 
-function taskProgress(checklist: LinkedIssueMeta["checklist"]): string {
-  return checklist.total === 1
-    ? `${checklist.checked} of 1 task`
-    : `${checklist.checked} of ${checklist.total} tasks`;
-}
-
 export function escapeMarkdownTitle(text: string): string {
   return text
     .replace(/\s+/g, " ")
@@ -108,7 +107,7 @@ export function formatIssueBody(input: {
   const footerParts: string[] = [];
 
   if (issue.checklist.total > 0) {
-    footerParts.push(`**Tasks:** ${taskProgress(issue.checklist)}`);
+    footerParts.push(formatTaskLine(issue.checklist));
   }
 
   const groups: string[] = [];
@@ -133,5 +132,5 @@ export function formatIssueBody(input: {
   const footer = footerParts.join("\n\n");
   if (issue.body.trim().length === 0) return footer;
 
-  return `${issue.body.trimEnd()}\n\n---\n\n${footer}`;
+  return `${issue.body.trimEnd()}${FOOTER_RULE}${footer}`;
 }

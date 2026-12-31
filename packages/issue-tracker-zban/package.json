@@ -4,7 +4,7 @@
   "type": "module",
   "exports": {
     "./shared/zban": "./src/shared/zban.ts",
-    "./shared/childProgress": "./src/shared/childProgress.ts",
+    "./shared/generatedFooter": "./src/shared/generatedFooter.ts",
     "./server/ZbanProjects": "./src/server/ZbanProjects.ts",
     "./server/ZbanThreads": "./src/server/ZbanThreads.ts",
     "./server/copyChoice": "./src/server/copyChoice.ts",
