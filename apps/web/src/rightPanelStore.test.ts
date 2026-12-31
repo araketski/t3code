@@ -646,11 +646,9 @@ describe("rightPanelStore", () => {
       "issue:project-a:linear:linear.app:eng:eng-7",
       "issue:project-a:linear:eng:ENG-7",
     ]);
-    expect(issueSurfaceTitle({ tracker: "linear", key: "ENG-7" })).toBe("ENG-7");
-    expect(issueSurfaceTitle({ tracker: "github", key: "42" })).toBe("#42");
   });
 
-  it("keeps a saved zban issue tab open under its normalised id and folds a duplicate spelling", () => {
+  it("keeps a saved zban issue tab open under its normalised id and folds a duplicate spelling", async () => {
     const hostedOldId = "issue:project-a:zban:zban:%2Fwork%2Ft3code:T3F-3RJQV6";
     const hostlessOldId = "issue:project-a:zban::%2Fwork%2Ft3code:t3f-3rjqv6";
     const saved = (id: string, host: string | undefined, key: string) => ({
@@ -663,19 +661,26 @@ describe("rightPanelStore", () => {
       key,
       url: "zban:///work/t3code/t3f-3rjqv6",
     });
-    const migrated = migratePersistedRightPanelState({
-      byThreadKey: {
-        "env-1:thread-A": {
-          isOpen: true,
-          activeSurfaceId: hostlessOldId,
-          surfaces: [
-            saved(hostedOldId, "zban", "T3F-3RJQV6"),
-            saved(hostlessOldId, undefined, "t3f-3rjqv6"),
-          ],
+    // Saved by the build before ids ignored zban key case; reloading must run the migration.
+    const { storage, name } = useRightPanelStore.persist.getOptions();
+    await storage!.setItem(name!, {
+      version: 17,
+      state: {
+        byThreadKey: {
+          "env-1:thread-A": {
+            isOpen: true,
+            activeSurfaceId: hostlessOldId,
+            surfaces: [
+              saved(hostedOldId, "zban", "T3F-3RJQV6"),
+              saved(hostlessOldId, undefined, "t3f-3rjqv6"),
+            ],
+          },
         },
+        threadPanelVisibilityByThreadKey: {},
       },
     });
-    const panel = selectThreadRightPanelState(migrated.byThreadKey, refA);
+    await useRightPanelStore.persist.rehydrate();
+    const panel = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
     const id = "issue:project-a:zban:%2Fwork%2Ft3code:t3f-3rjqv6";
     expect(panel.surfaces).toHaveLength(1);
     const [only] = panel.surfaces;

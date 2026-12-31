@@ -699,6 +699,18 @@ it("bounds a pull request number named in the issue body", () => {
   expect(
     issueLinkedPullRequests("APP-AAAAAA", [both], "Fixes #3").map(({ number }) => number),
   ).toEqual([3]);
+  // A color, an anchor or another repository's number is not this pull request.
+  for (const text of [
+    "Use #3b82f6 for icons",
+    "See other/project#3",
+    "Read page#3",
+    "Fixes #3_x",
+  ]) {
+    expect(issueLinkedPullRequests("APP-AAAAAA", [both], text)).toEqual([]);
+  }
+  expect(
+    issueLinkedPullRequests("APP-AAAAAA", [both], "(#3).").map(({ number }) => number),
+  ).toEqual([3]);
 });
 
 // @mara verifies REQ-ZBAN-ACTIVITY
