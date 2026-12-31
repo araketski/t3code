@@ -92,9 +92,9 @@ vi.mock(import("../state/server"), async (original) => {
       },
     ],
   });
-  const hostConfig = (os: string, windowsDrivePaths: boolean) =>
+  const hostConfig = (os: string, windowsDrivePaths: boolean, issues = false) =>
     Atom.make({
-      environment: { platform: { os }, capabilities: { windowsDrivePaths } },
+      environment: { platform: { os }, capabilities: { windowsDrivePaths, issues } },
       availableEditors: [],
       settings: { providerInstances: {} },
       providers: [],
@@ -102,6 +102,7 @@ vi.mock(import("../state/server"), async (original) => {
   const hostConfigs: Record<string, ReturnType<typeof hostConfig>> = {
     "host-linux": hostConfig("linux", false),
     "host-windows": hostConfig("windows", true),
+    "host-issues": hostConfig("linux", false, true),
   };
   return {
     ...actual,
@@ -178,6 +179,20 @@ vi.mock(import("./chat/MermaidDiagram"), async (original) => {
     },
   };
 });
+vi.mock(import("./issue/ZbanIssueLink"), () => ({
+  ZbanIssueLink: ({
+    projectId,
+    source,
+    children,
+  }: Parameters<typeof import("./issue/ZbanIssueLink").ZbanIssueLink>[0]) => (
+    <span
+      data-zban-issue-link={"key" in source ? source.key : source.url}
+      data-project-id={projectId}
+    >
+      {children}
+    </span>
+  ),
+}));
 
 const appearance = vi.hoisted(() => ({
   value: "light" as "light" | "dark",
@@ -1873,6 +1888,28 @@ describe("ChatMarkdown Windows file links", () => {
       expect(container.innerHTML).not.toContain("d:alert");
       expect(fileHrefs(container)).toEqual([]);
     }
+  });
+});
+
+describe("ChatMarkdown source control content inline code", () => {
+  it("opens a zban key in backticks and leaves a file path as code", async () => {
+    setup();
+    await using screen = await renderText("See `t3f-0c0fqx` and `src/app.ts`.", {
+      cwd: "/home/alice/project",
+      environmentId: EnvironmentId.make("host-issues"),
+      projectId: "project-1" as never,
+      sourceControlContent: true,
+    });
+    const link = screen.container.querySelector("[data-zban-issue-link]");
+    expect(link?.getAttribute("data-zban-issue-link")).toBe("t3f-0c0fqx");
+    expect(link?.getAttribute("data-project-id")).toBe("project-1");
+    expect(link?.textContent).toBe("t3f-0c0fqx");
+    // A path in a pull request body names a file on the host, not the reader's disk.
+    expect(screen.container.querySelector(".chat-markdown-file-link")).toBeNull();
+    expect([...screen.container.querySelectorAll("code")].map((code) => code.textContent)).toEqual([
+      "t3f-0c0fqx",
+      "src/app.ts",
+    ]);
   });
 });
 
