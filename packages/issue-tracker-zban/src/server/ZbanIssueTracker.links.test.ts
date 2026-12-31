@@ -83,8 +83,8 @@ it.effect("shows bidirectional links, epic progress, and task progress", () =>
 
     const epic = yield* tracker.getIssue({ ...at, key: "APP-AAAAAA" });
     expect(epic.body).toContain("**Children** (1 of 2 closed)");
-    expect(epic.body).toContain(`${link("app-bbbbbb")} Open child (\`in-progress\`, 1 of 2 tasks)`);
-    expect(epic.body).toContain(`${link("app-cccccc")} Closed child (\`done\`)`);
+    expect(epic.body).toContain(`${link("app-bbbbbb")} Open child (In progress, 1 of 2 tasks)`);
+    expect(epic.body).toContain(`${link("app-cccccc")} Closed child (Done)`);
 
     const openChild = yield* tracker.getIssue({ ...at, key: "APP-BBBBBB" });
     expect(openChild.body).toContain("**Tasks:** 1 of 2 tasks");
@@ -227,10 +227,10 @@ it.effect(
       expect(epic.body).toContain("Third child");
 
       const child = yield* tracker.getIssue({ ...at, key: "APP-BBBBBB" });
-      expect(child.state).toMatchObject({ category: "closed", name: "done" });
+      expect(child.state).toMatchObject({ category: "closed", name: "Done" });
       expect(child.body).toContain("**Tasks:** 2 of 2 tasks");
       const childRow = epic.body.split("\n").find((line) => line.includes(link("app-bbbbbb")));
-      expect(childRow).toContain("(`done`, 2 of 2 tasks)");
+      expect(childRow).toContain("(Done, 2 of 2 tasks)");
 
       const unmergedEpic = yield* tracker.getIssue({ ...at, key: "APP-EEEEEE" });
       expect(unmergedEpic.body).not.toContain("**Children**");
@@ -446,7 +446,7 @@ it.effect("shows recorded MCP calls in activity without altering file-backed fie
 
     // File still governs title, status, task count, and assignees.
     expect(detail.title).toBe("File title wins");
-    expect(detail.state).toMatchObject({ name: "todo", category: "open" });
+    expect(detail.state).toMatchObject({ name: "To do", category: "open" });
     expect(detail.body).toContain("**Tasks:** 0 of 1 task");
     expect(detail.assignees.map(({ login }) => login)).toEqual(["Claude Opus 5.6"]);
 
@@ -462,7 +462,7 @@ it.effect("shows recorded MCP calls in activity without altering file-backed fie
       {
         id: "call:call-2",
         author: "GPT-6.3-Astra",
-        body: 'Ticked 1 task, renamed to "Stale call title", moved to done in <t3-thread://v1/app-aaaaaa-0>\n\n- Task one',
+        body: 'Ticked 1 task, renamed to "Stale call title", moved to Done in <t3-thread://v1/app-aaaaaa-0>\n\n- Task one',
       },
     ]);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),

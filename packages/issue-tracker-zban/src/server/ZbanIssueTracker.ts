@@ -49,6 +49,7 @@ import {
 } from "./copyChoice.ts";
 import { issueActivity } from "./issueActivity.ts";
 import { collectIssueRelations, formatIssueBody, referencedIssueKeys } from "./issueBody.ts";
+import { statusName } from "./statusName.ts";
 import * as ZbanProjects from "./ZbanProjects.ts";
 import * as ZbanThreads from "./ZbanThreads.ts";
 
@@ -124,11 +125,12 @@ type ZbanCall<A> = (input: {
 }) => Promise<A>;
 
 function toState({ state, status }: ZbanIssue): IssueState {
+  const name = statusName(status);
   return state === "open"
-    ? { category: "open", name: status }
+    ? { category: "open", name }
     : {
         category: "closed",
-        name: status,
+        name,
         closeReason: status === "done" ? "completed" : status,
       };
 }

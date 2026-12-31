@@ -1,5 +1,7 @@
 import { issueUrl, type IssueDetail, type IssueStatus } from "@convesoft/zban";
 
+import { statusName } from "./statusName.ts";
+
 export interface LinkedIssueMeta {
   readonly id: string;
   readonly title: string;
@@ -89,8 +91,8 @@ function formatRow(
   const url = issueUrl({ directory: scope, key: meta.id });
   const suffix =
     includeTasks && meta.checklist.total > 0
-      ? `(\`${meta.status}\`, ${taskProgress(meta.checklist)})`
-      : `(\`${meta.status}\`)`;
+      ? `(${statusName(meta.status)}, ${taskProgress(meta.checklist)})`
+      : `(${statusName(meta.status)})`;
   return `- [\`${meta.id}\`](<${url}>) ${escapeMarkdownTitle(meta.title)} ${suffix}`;
 }
 

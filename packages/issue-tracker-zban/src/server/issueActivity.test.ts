@@ -321,7 +321,7 @@ it("keeps an earlier undone closing as an ordinary status change", () => {
     { id: "worker", body: "Worked on it in <t3-thread://v1/worker>", login: "Claude Opus 5.6" },
     {
       id: "call:close-earlier",
-      body: "Moved to done in <t3-thread://v1/first>",
+      body: "Moved to Done in <t3-thread://v1/first>",
       login: "GPT-6.3-Astra",
     },
     { id: "closed", body: "Closed in <t3-thread://v1/worker>", login: "Claude Opus 5.6" },
@@ -371,7 +371,7 @@ it("matches a closing call without output closed_at within ten seconds", () => {
     { id: "closed", body: "Closed", login: "zban" },
     {
       id: "call:close-outside",
-      body: "Moved to done in <t3-thread://v1/worker>",
+      body: "Moved to Done in <t3-thread://v1/worker>",
       login: "Claude Opus 5.6",
     },
   ]);
@@ -490,7 +490,7 @@ it("keeps closing attribution on the original closer when a later call changes d
       id: "call:later-cancel",
       author: "GPT-6.3-Astra",
       createdAt: "2026-12-03T12:00:00.000Z",
-      firstLine: "Added Note, moved to cancelled in <t3-thread://v1/second>",
+      firstLine: "Added Note, moved to Cancelled in <t3-thread://v1/second>",
     },
   ]);
 
@@ -503,7 +503,7 @@ it("keeps closing attribution on the original closer when a later call changes d
   );
   expect(omittedOutputActivity.comments.map(({ id, body }) => [id, body.split("\n")[0]])).toEqual([
     ["closed", "Closed in <t3-thread://v1/first>"],
-    ["call:later-cancel", "Added Note, moved to cancelled in <t3-thread://v1/second>"],
+    ["call:later-cancel", "Added Note, moved to Cancelled in <t3-thread://v1/second>"],
   ]);
 
   // A close -> reopen -> close sequence within 10s credits the post-reopen closer even without output.
@@ -536,8 +536,8 @@ it("keeps closing attribution on the original closer when a later call changes d
     "/work/app",
   );
   expect(fastReopenClose.comments.map(({ id, body }) => [id, body])).toEqual([
-    ["call:fast-close-1", "Moved to done in <t3-thread://v1/first>"],
-    ["call:fast-reopen", "Moved to in-progress in <t3-thread://v1/first>"],
+    ["call:fast-close-1", "Moved to Done in <t3-thread://v1/first>"],
+    ["call:fast-reopen", "Moved to In progress in <t3-thread://v1/first>"],
     ["closed", "Closed in <t3-thread://v1/second>"],
   ]);
 

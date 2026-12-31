@@ -368,7 +368,7 @@ it("summarizes a combined update in one entry", () => {
     options,
   );
   expect(summary).toContain(
-    `Ticked 2 tasks, added Summary of Changes, moved to done in ${threadLink}`,
+    `Ticked 2 tasks, added Summary of Changes, moved to Done in ${threadLink}`,
   );
   expect(summary).toContain("- first\n- second");
   expect(summary).toContain("<details><summary>Summary of Changes</summary>");
@@ -378,7 +378,7 @@ it("summarizes a combined update in one entry", () => {
 // @mara verifies REQ-ZBAN-ACTIVITY
 it("omits the closing status when asked and drops closing-only calls", () => {
   const closingOnly = call({ changes: { status: "done" } });
-  expect(summarizeIssueCall(closingOnly, options)).toBe(`Moved to done in ${threadLink}`);
+  expect(summarizeIssueCall(closingOnly, options)).toBe(`Moved to Done in ${threadLink}`);
   expect(summarizeIssueCall(closingOnly, { ...options, omitClosingStatus: true })).toBeNull();
   expect(
     summarizeIssueCall(call({ changes: { status: "cancelled" } }), {
@@ -391,14 +391,14 @@ it("omits the closing status when asked and drops closing-only calls", () => {
       ...options,
       omitClosingStatus: true,
     }),
-  ).toBe(`Moved to in-progress in ${threadLink}`);
+  ).toBe(`Moved to In progress in ${threadLink}`);
 
   const renamedAndClosed = call({ changes: { title: "Updated", status: "done" } });
   expect(summarizeIssueCall(renamedAndClosed, { ...options, omitClosingStatus: true })).toBe(
     `Renamed to "Updated" in ${threadLink}`,
   );
   expect(summarizeIssueCall(renamedAndClosed, options)).toBe(
-    `Renamed to "Updated", moved to done in ${threadLink}`,
+    `Renamed to "Updated", moved to Done in ${threadLink}`,
   );
 });
 

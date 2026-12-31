@@ -7,6 +7,7 @@ import {
   type IssueRelations,
   type LinkedIssueMeta,
 } from "./issueBody.ts";
+import { statusName } from "./statusName.ts";
 
 const emptyRelations: IssueRelations = {
   children: [],
@@ -74,7 +75,7 @@ it("omits the separator when the body is empty", () => {
       "## Links",
       "",
       "**Parent**",
-      "- [`app-dddddd`](<zban:///tmp/project/app-dddddd>) Parent issue (`in-progress`)",
+      "- [`app-dddddd`](<zban:///tmp/project/app-dddddd>) Parent issue (In progress)",
     ].join("\n"),
   );
   expect(output.startsWith("---")).toBe(false);
@@ -107,8 +108,8 @@ it("shows epic child progress with angle-bracket encoded links and child task co
       "## Links",
       "",
       "**Children** (1 of 2 closed)",
-      "- [`app-bbbbbb`](<zban:///tmp/my%20(project)/app-bbbbbb>) Closed child (`done`, 2 of 3 tasks)",
-      "- [`app-cccccc`](<zban:///tmp/my%20(project)/app-cccccc>) Open child (`in-progress`)",
+      "- [`app-bbbbbb`](<zban:///tmp/my%20(project)/app-bbbbbb>) Closed child (Done, 2 of 3 tasks)",
+      "- [`app-cccccc`](<zban:///tmp/my%20(project)/app-cccccc>) Open child (In progress)",
     ].join("\n"),
   );
 });
@@ -230,7 +231,25 @@ it("escapes Markdown, HTML entities, and math delimiters in linked titles", () =
   });
 
   expect(output).toContain(
-    "- [`app-aaaaaa`](<zban:///tmp/project/app-aaaaaa>) Fix &#91;web&#93; &#60;Dialog&#62; &#38;amp; &#42;&#42;bold&#42;&#42; &#95;a&#95; &#126;s&#126; &#96;code&#96; &#36;x&#36; &#92;(y&#92;) (`todo`)",
+    "- [`app-aaaaaa`](<zban:///tmp/project/app-aaaaaa>) Fix &#91;web&#93; &#60;Dialog&#62; &#38;amp; &#42;&#42;bold&#42;&#42; &#95;a&#95; &#126;s&#126; &#96;code&#96; &#36;x&#36; &#92;(y&#92;) (To do)",
   );
   expect(output).not.toContain("\\[");
+});
+
+// @mara verifies REQ-ZBAN-ISSUES
+it("names every zban status and keeps unknown status text", () => {
+  const names = Object.fromEntries(
+    ["draft", "todo", "in-progress", "done", "cancelled", "custom"].map((status) => [
+      status,
+      statusName(status),
+    ]),
+  );
+  expect(names).toEqual({
+    draft: "Draft",
+    todo: "To do",
+    "in-progress": "In progress",
+    done: "Done",
+    cancelled: "Cancelled",
+    custom: "custom",
+  });
 });
