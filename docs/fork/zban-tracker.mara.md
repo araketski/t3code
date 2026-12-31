@@ -24,7 +24,7 @@ Each issue's update time comes from its chosen current copy: the file's modifica
 
 In a chat message, and in the body or comments of a pull request or issue, a key in backticks opens the issue panel if the project reads that issue. So does a Markdown link to the zban:// address that link_issue returns, for a folder of any T3 project. Both stay plain text without such an issue, and no zban address reaches a browser. Each such link shows the linked issue's state icon before it. An issue opens in one panel tab whatever the letter case of its key, and the tab shows zban's lowercase key.
 
-The issue panel's header shows a task meter, such as 3 of 5, for an issue whose body has tasks, counted from its checkboxes as zban counts them, and none for an issue without tasks.
+The issue panel's header shows a task meter, such as 3 of 5, for an issue whose body has tasks, counted from its checkboxes as zban counts them, and none for an issue without tasks. An epic whose children are all found also shows a meter of its closed children, such as 8 of 9 closed, beside any task meter.
 
 ---
 
