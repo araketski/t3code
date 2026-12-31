@@ -1,0 +1,26 @@
+---
+title: Open a zban key in backticks from a pull request or issue body
+status: todo
+type: bug
+discovered_from: t3f-8b9rk2
+created_at: 2026-12-31T13:37:49Z
+---
+
+In chat, a zban key in backticks such as `t3f-0c0fqx` opens the issue panel and shows the hover card (PR #7). In a pull request's body or comments, and in an issue's body or Activity, the same key stays plain code.
+
+## Cause
+
+`MarkdownCode` in `apps/web/src/components/ChatMarkdown.tsx` handles inline code only when the text is not from a git host (`if (!sourceControlContent && ...)`). Upstream skips it so that a path in a pull request body does not become a link to a file on the reader's disk. The zban key check that PR #7 added sits inside that same condition, so it never runs for that text. The pull request view and the issue panel both pass the project (`pullRequestMarkdownContext` and the issue panel's `markdownContext`), so nothing else is missing.
+
+## Change
+
+Move the zban key check out of the condition and keep the file path check inside it. Edit only the lines PR #7 added, so the fork's delta in that upstream file does not grow.
+
+A key that is not an issue of the project stays plain text, as in chat. A key without backticks stays plain text too, as in chat.
+
+Desktop and web only (ADR-4).
+
+- [ ] A zban key in backticks opens the issue and shows the hover card in a pull request's body and comments
+- [ ] The same works in an issue's body and Activity
+- [ ] A file path in backticks in a pull request body is still not a link
+- [ ] Checked in a dev build on a pull request whose body names a zban key, with a screenshot in the pull request
