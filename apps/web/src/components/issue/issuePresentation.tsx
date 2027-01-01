@@ -15,7 +15,6 @@ import { getSourceControlPresentationForKind } from "~/sourceControlPresentation
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { PULL_REQUEST_STATE_PRESENTATION } from "../pullRequest/pullRequestIcons";
 import { ZbanIssueHeader } from "./ZbanIssueHeader";
-import { ZbanIssueLinkSections, type IssueSectionsProps } from "./ZbanIssueLinkSections";
 import { zbanIssueAuthoredBody } from "@t3tools/client-runtime/zban-issue-footer";
 
 export const IssueGlyph = { issue: CircleDotIcon } as const;
@@ -30,9 +29,7 @@ const STANDALONE_TRACKERS: Partial<
       providerName: string;
       Icon: Icon;
       HeaderExtra?: HeaderExtra;
-      /** Sections after the description, for parts of the body the tracker draws itself. */
-      Sections?: ComponentType<IssueSectionsProps>;
-      /** The description to show when `Sections` draws part of the body. */
+      /** The description to show when `IssueSectionsExtra` draws part of the body. */
       displayBody?: (body: string) => string;
     }
   >
@@ -43,7 +40,6 @@ const STANDALONE_TRACKERS: Partial<
     providerName: "zban",
     Icon: ZbanIcon,
     HeaderExtra: ZbanIssueHeader,
-    Sections: ZbanIssueLinkSections,
     displayBody: zbanIssueAuthoredBody,
   },
 };
@@ -52,12 +48,6 @@ const STANDALONE_TRACKERS: Partial<
 export function IssueHeaderExtra({ detail }: { readonly detail: IssueDetail }) {
   const HeaderExtra = STANDALONE_TRACKERS[detail.tracker]?.HeaderExtra;
   return HeaderExtra ? <HeaderExtra detail={detail} /> : null;
-}
-
-/** A standalone tracker's own sections after the description, such as zban's links. */
-export function IssueSectionsExtra(props: IssueSectionsProps) {
-  const Sections = STANDALONE_TRACKERS[props.detail.tracker]?.Sections;
-  return Sections ? <Sections {...props} /> : null;
 }
 
 /** The description to show: the body without the parts that a tracker's sections draw. */

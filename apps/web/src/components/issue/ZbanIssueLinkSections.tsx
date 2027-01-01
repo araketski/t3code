@@ -8,7 +8,7 @@ import { PullRequestSection } from "../pullRequest/PullRequestSummaryTab";
 import { PullRequestMetaLine } from "../pullRequest/pullRequestPresentation";
 import { IssueStateGlyph } from "./issuePresentation";
 
-export interface IssueSectionsProps {
+interface IssueSectionsProps {
   readonly detail: IssueDetail;
   readonly reference: IssueRef;
   /** Prefix for each section's remembered open state. */
@@ -16,13 +16,16 @@ export interface IssueSectionsProps {
   readonly onSelectIssue: (reference: IssueRef & { readonly url: string }) => void;
 }
 
+/**
+ * A standalone tracker's own sections after the description, such as zban's links.
+ * Kept out of issuePresentation: ChatMarkdown imports that, and these sections import ChatMarkdown.
+ */
+export function IssueSectionsExtra(props: IssueSectionsProps) {
+  return props.detail.tracker === "zban" ? <ZbanIssueLinkSections {...props} /> : null;
+}
+
 /** A zban issue's links, one section per relation, drawn like the linked pull requests. */
-export function ZbanIssueLinkSections({
-  detail,
-  reference,
-  openKey,
-  onSelectIssue,
-}: IssueSectionsProps) {
+function ZbanIssueLinkSections({ detail, reference, openKey, onSelectIssue }: IssueSectionsProps) {
   const gt = useGT();
   const labels: Record<string, string> = {
     Parent: gt`Parent`,
