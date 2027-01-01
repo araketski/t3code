@@ -97,12 +97,12 @@ import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavail
 import {
   IssueGlyph,
   IssueHeaderExtra,
-  IssueSectionsExtra,
   issueDisplayBody,
   issueTrackerPresentation,
   issueStatePresentation,
   showsIssueAuthor,
 } from "./issuePresentation";
+import { IssueSectionsExtra } from "./ZbanIssueLinkSections";
 
 function IssueReactionBar({
   reactions,
