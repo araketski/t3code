@@ -946,6 +946,7 @@ export function IssueDetailPanel({
         <PullRequestSection
           openKey={`${scrollKey}:description`}
           title={gt`Description`}
+          revealCount={editing.body ? 1 : 0}
           keepMounted
           actions={
             canEdit && !editing.body ? (
